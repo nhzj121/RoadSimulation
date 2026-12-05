@@ -2,6 +2,7 @@ package org.example.roadsimulation.sandbox.management;
 
 import org.example.roadsimulation.sandbox.workspace.*;
 import org.example.roadsimulation.sandbox.optimization.SandboxOptimizationProfile;
+import org.example.roadsimulation.sandbox.run.SandboxRunSpecificationStore;
 import java.sql.*;
 import java.util.*;
 
@@ -17,7 +18,9 @@ public final class SandboxManagementJobStore {
             safety.requireSafeTarget(settings.url(), connection);
             try (var statement = connection.createStatement(); var rows = statement.executeQuery(
                     "SELECT control_schema_version FROM sandbox_workspace_marker WHERE marker_id=1")) {
-                if (!rows.next() || !Set.of("sandbox-control-schema/v8", "sandbox-control-schema/v9", "sandbox-control-schema/v10").contains(rows.getString(1)))
+                if (!rows.next() || !Set.of("sandbox-control-schema/v8", "sandbox-control-schema/v9",
+                        SandboxRunSpecificationStore.OPTIMIZATION_CONTROL_SCHEMA_VERSION,
+                        SandboxRunSpecificationStore.OPTIMIZATION_PROGRESS_CONTROL_SCHEMA_VERSION).contains(rows.getString(1)))
                     throw new SandboxWorkspaceException("CONTROL_SCHEMA_NOT_READY", "Administrator must provision control schema v8");
             }
             return connection;
@@ -136,7 +139,9 @@ public final class SandboxManagementJobStore {
     }
     private void requireRequestSchema(Connection connection) throws SQLException {
         try (var statement = connection.createStatement(); var rows = statement.executeQuery("SELECT control_schema_version FROM sandbox_workspace_marker WHERE marker_id=1")) {
-            require(rows.next() && Set.of("sandbox-control-schema/v9", "sandbox-control-schema/v10").contains(rows.getString(1)), "START_CONTROL_SCHEMA_NOT_READY");
+            require(rows.next() && ("sandbox-control-schema/v9".equals(rows.getString(1))
+                    || SandboxRunSpecificationStore.supportsOptimizationControlSchema(rows.getString(1))),
+                    "START_CONTROL_SCHEMA_NOT_READY");
         }
     }
 
@@ -271,22 +276,59 @@ public final class SandboxManagementJobStore {
     }
 
     public Map<String, Object> get(String id) {
+        return get(id, false);
+    }
+
+    Map<String, Object> get(String id, boolean includeProgress) {
         uuid(id);
-        try (var connection = open(); var query = connection.prepareStatement("SELECT j.*,e.execution_status,e.requested_loops,e.completed_loops,e.failure_phase,TIMESTAMPDIFF(SECOND,j.created_at,CURRENT_TIMESTAMP)>=60 AS stale_acceptance FROM sandbox_management_job j LEFT JOIN sandbox_execution e ON e.execution_id=j.execution_id WHERE j.job_id=?")) {
-            query.setString(1, id);
-            try (var rows = query.executeQuery()) {
-                if (!rows.next()) throw new SandboxWorkspaceException("JOB_NOT_FOUND", "Unknown sandbox job");
-                Map<String, Object> result = row(rows);
-                result.put("optimization", SandboxOptimizationJobStore.isOptimization(connection, id));
-                result.remove("closure_report_json"); // Audit report is not a polling payload.
-                boolean active = Set.of("ACCEPTED", "PREPARING", "RUNNING", "CANCEL_REQUESTED", "FINALIZING", "INTERRUPTED").contains(rows.getString("job_status"));
-                long pid = rows.getLong("worker_pid"); String started = rows.getString("worker_started_at");
-                boolean alive = started != null && ProcessHandle.of(pid).flatMap(handle -> handle.info().startInstant())
-                        .map(value -> value.toString().equals(started)).orElse(false);
-                boolean waiting = "ACCEPTED".equals(rows.getString("job_status"));
-                result.remove("stale_acceptance");
-                result.put("workerObservation", !active ? "TERMINAL" : alive ? "ALIVE" : waiting ? "NOT_STARTED" : "NOT_OBSERVED");
-                result.put("attentionRequired", active && !alive && (!waiting || rows.getBoolean("stale_acceptance"))); return result;
+        try (var connection = open()) {
+            boolean withProgress = includeProgress && SandboxOptimizationJobStore.progressAvailable(connection);
+            String fields = """
+                    SELECT j.*,e.execution_status,e.requested_loops,e.completed_loops,e.failure_phase,
+                        TIMESTAMPDIFF(SECOND,j.created_at,CURRENT_TIMESTAMP)>=60 AS stale_acceptance
+                    """;
+            String from = "FROM sandbox_management_job j LEFT JOIN sandbox_execution e ON e.execution_id=j.execution_id\n";
+            if (withProgress) {
+                fields += """
+                        ,o.job_id AS optimization_job_id,o.progress_stage,o.seed_origin,o.seed_evaluation_skipped,o.stop_reason,
+                         a.attempt_kind AS current_kind,a.verified AS current_verified,
+                         CASE WHEN a.attempt_kind='CANDIDATE' THEN (
+                           SELECT COUNT(*) FROM sandbox_optimization_attempt candidate
+                           WHERE candidate.job_id=a.job_id AND candidate.attempt_kind='CANDIDATE'
+                         ) END AS current_candidate_number,
+                         child.execution_id AS current_execution_id,child.execution_status AS current_status,
+                         child.requested_loops AS current_requested_loops,child.completed_loops AS current_completed_loops
+                        """;
+                from += """
+                        LEFT JOIN sandbox_optimization_job o ON o.job_id=j.job_id
+                        LEFT JOIN sandbox_optimization_attempt a ON a.execution_id=o.current_execution_id AND a.job_id=o.job_id
+                        LEFT JOIN sandbox_execution child ON child.execution_id=a.execution_id
+                        """;
+            }
+            try (var query = connection.prepareStatement(fields + from + "WHERE j.job_id=?")) {
+                query.setString(1, id);
+                try (var rows = query.executeQuery()) {
+                    if (!rows.next()) throw new SandboxWorkspaceException("JOB_NOT_FOUND", "Unknown sandbox job");
+                    Map<String, Object> result = row(rows);
+                    result.put("optimization", withProgress ? rows.getString("optimization_job_id") != null
+                            : SandboxOptimizationJobStore.isOptimization(connection, id));
+                    if (withProgress) {
+                        result.put("seed_evaluation_skipped", rows.getBoolean("seed_evaluation_skipped"));
+                        result.put("current_verified", rows.getBoolean("current_verified"));
+                    }
+                    result.remove("closure_report_json"); // Audit report is not a polling payload.
+                    String status = rows.getString("job_status");
+                    boolean active = Set.of("ACCEPTED", "PREPARING", "RUNNING", "CANCEL_REQUESTED", "FINALIZING", "INTERRUPTED").contains(status);
+                    long pid = rows.getLong("worker_pid");
+                    String started = rows.getString("worker_started_at");
+                    boolean alive = started != null && ProcessHandle.of(pid).flatMap(handle -> handle.info().startInstant())
+                            .map(value -> value.toString().equals(started)).orElse(false);
+                    boolean waiting = "ACCEPTED".equals(status);
+                    result.remove("stale_acceptance");
+                    result.put("workerObservation", !active ? "TERMINAL" : alive ? "ALIVE" : waiting ? "NOT_STARTED" : "NOT_OBSERVED");
+                    result.put("attentionRequired", active && !alive && (!waiting || rows.getBoolean("stale_acceptance")));
+                    return result;
+                }
             }
         } catch (SQLException failure) { throw databaseFailure(failure); }
     }

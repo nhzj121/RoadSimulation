@@ -107,7 +107,8 @@ public final class SandboxManagementService {
 
     public Map<String, Object> families(String kind, int offset, int limit) {
         String prefix = prefix(kind); String key = kind.equals("scenarios") ? "scenario_key" : "run_spec_key";
-        boolean upgraded = "sandbox-control-schema/v10".equals(workspace().get("control_schema_version"));
+        boolean upgraded = SandboxRunSpecificationStore.supportsOptimizationControlSchema(
+                Objects.toString(workspace().get("control_schema_version"), null));
         String visible = "runs".equals(kind) && upgraded ? " WHERE internal_input=FALSE" : "";
         return pageQuery("SELECT " + key + ",display_name,description,row_version,archived,draft_updated_at FROM " + prefix + visible + " ORDER BY " + key + " LIMIT ? OFFSET ?", offset, limit);
     }
@@ -164,7 +165,7 @@ public final class SandboxManagementService {
         return pageQuery("SELECT job_id,run_spec_key,run_spec_revision,job_status,execution_id,worker_pid,created_at,updated_at,finished_at,failure_code FROM sandbox_management_job ORDER BY created_at DESC,job_id DESC LIMIT ? OFFSET ?", offset, limit);
     }
     public Map<String, Object> job(String id) { return jobs.get(id); }
-    public SandboxPageViews.JobView jobView(String id) { return SandboxPageViews.job(jobs.get(id)); }
+    public SandboxPageViews.JobView jobView(String id) { return SandboxPageViews.job(jobs.get(id, true)); }
     public SandboxManagementJobStore.StartReceipt startRequest(String id) { return jobs.findRequest(id); }
     public Map<String, Object> cancel(String id) { return jobs.cancel(id); }
     public Map<String, Object> executions(int offset, int limit) {

@@ -72,12 +72,13 @@ async function openConfirmation() {
     const workspace = await sandboxApi.workspace()
     if (!props.enabled || props.revision !== revision) return
     const schemaVersion = workspace.control_schema_version
+    const optimizationSchema = schemaVersion === 'sandbox-control-schema/v10' || schemaVersion === 'sandbox-control-schema/v11'
     const globalOptimization = revision.specification.dispatch.strategy === 'GLOBAL_OPTIMIZATION'
-    if (globalOptimization && schemaVersion !== 'sandbox-control-schema/v10') {
-      throw new Error('全局多目标优化需要沙箱控制结构 v10')
+    if (globalOptimization && !optimizationSchema) {
+      throw new Error('全局多目标优化需要沙箱控制结构 v10 或 v11')
     }
-    if (schemaVersion !== 'sandbox-control-schema/v9' && schemaVersion !== 'sandbox-control-schema/v10') {
-      throw new Error('启动需要沙箱控制结构 v9 或 v10')
+    if (schemaVersion !== 'sandbox-control-schema/v9' && !optimizationSchema) {
+      throw new Error('启动需要沙箱控制结构 v9、v10 或 v11')
     }
     // active_execution_id also identifies the LAST terminal execution; it is not a busy flag.
     if (workspace.active_job_id || workspace.workspace_state === 'EXECUTION_RUNNING') throw new Error('沙箱工作库忙；请查看现有任务，不排队')

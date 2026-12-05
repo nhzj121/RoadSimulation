@@ -5,11 +5,17 @@ import org.example.roadsimulation.sandbox.workspace.SandboxWorkspaceSafety;
 
 import java.sql.*;
 import org.example.roadsimulation.sandbox.execution.SandboxExecutionStore;
+import org.example.roadsimulation.sandbox.run.SandboxRunSpecificationStore;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.Set;
 
 /** A parent owns the workspace across separate execution leases. Only a verified archive becomes its result. */
 public final class SandboxOptimizationJobStore {
+    // The order is the number of stages resolved on entry to each stage.
+    public enum ProgressStage {
+        PREPARING, HEURISTIC_SOURCE, BASELINE, HEURISTIC_SEED, GA_SEARCH, FINALIZING, COMPLETE
+    }
+
     public record Child(String jobId, String kind) {
         public Child {
             SandboxManagementJobStore.uuid(jobId);
@@ -31,7 +37,12 @@ public final class SandboxOptimizationJobStore {
     }
 
     public static boolean available(Connection connection) throws SQLException {
-        return "sandbox-control-schema/v10".equals(value(connection,
+        return SandboxRunSpecificationStore.supportsOptimizationControlSchema(value(connection,
+                "SELECT control_schema_version FROM sandbox_workspace_marker WHERE marker_id=1"));
+    }
+
+    static boolean progressAvailable(Connection connection) throws SQLException {
+        return SandboxRunSpecificationStore.OPTIMIZATION_PROGRESS_CONTROL_SCHEMA_VERSION.equals(value(connection,
                 "SELECT control_schema_version FROM sandbox_workspace_marker WHERE marker_id=1"));
     }
 
@@ -41,8 +52,14 @@ public final class SandboxOptimizationJobStore {
     }
 
     static void create(Connection connection, String id, String configurationFingerprint) throws SQLException {
-        update(connection, "INSERT INTO sandbox_optimization_job(job_id,configuration_sha256) VALUES(?,?)",
-                id, configurationFingerprint);
+        if (progressAvailable(connection)) {
+            update(connection, """
+                    INSERT INTO sandbox_optimization_job(job_id,configuration_sha256,progress_stage) VALUES(?,?,?)
+                    """, id, configurationFingerprint, ProgressStage.PREPARING.name());
+        } else {
+            update(connection, "INSERT INTO sandbox_optimization_job(job_id,configuration_sha256) VALUES(?,?)",
+                    id, configurationFingerprint);
+        }
     }
 
     static void recordStopIfManaged(Connection connection, String id, String reason) throws SQLException {
@@ -55,6 +72,40 @@ public final class SandboxOptimizationJobStore {
     }
 
     public String jobId() { return jobId; }
+
+    public void beginStage(ProgressStage stage) throws SQLException {
+        try (var connection = jobs.open()) {
+            beginStage(connection, stage);
+        }
+    }
+
+    private void beginStage(Connection connection, ProgressStage stage) throws SQLException {
+        if (!progressAvailable(connection)) return;
+        try (var statement = connection.prepareStatement("""
+                UPDATE sandbox_optimization_job SET progress_stage=?,current_execution_id=NULL
+                WHERE job_id=? AND progress_stage IS NOT NULL
+                """)) {
+            statement.setString(1, stage.name());
+            statement.setString(2, jobId);
+            statement.executeUpdate();
+        }
+    }
+
+    public void seedAcquired(String origin, boolean skipEvaluation) throws SQLException {
+        try (var connection = jobs.open()) {
+            if (!progressAvailable(connection)) return;
+            try (var statement = connection.prepareStatement("""
+                    UPDATE sandbox_optimization_job SET progress_stage='BASELINE',current_execution_id=NULL,
+                        seed_origin=?,seed_evaluation_skipped=?
+                    WHERE job_id=? AND progress_stage IS NOT NULL
+                    """)) {
+                statement.setString(1, origin);
+                statement.setBoolean(2, skipEvaluation);
+                statement.setString(3, jobId);
+                statement.executeUpdate();
+            }
+        }
+    }
 
     public void freezeProblem(String fingerprint, String configurationFingerprint) throws SQLException {
         try (var connection = jobs.open()) {
@@ -92,6 +143,15 @@ public final class SandboxOptimizationJobStore {
         requireChildPhase(connection, child);
         update(connection, "INSERT INTO sandbox_optimization_attempt(execution_id,job_id,attempt_kind,manifest_sha256) VALUES(?,?,?,?)",
                 executionId, child.jobId(), child.kind(), manifestHash);
+        if (!progressAvailable(connection)) return;
+        try (var statement = connection.prepareStatement("""
+                UPDATE sandbox_optimization_job SET current_execution_id=?
+                WHERE job_id=? AND progress_stage IS NOT NULL
+                """)) {
+            statement.setString(1, executionId);
+            statement.setString(2, child.jobId());
+            statement.executeUpdate();
+        }
     }
 
     public static boolean stopChild(Connection connection, Child child) throws SQLException {
@@ -134,6 +194,7 @@ public final class SandboxOptimizationJobStore {
                 if (prepared) {
                     update(connection, "UPDATE sandbox_optimization_job SET preparation_complete=TRUE,best_execution_id=? WHERE job_id=?",
                             executionId, jobId);
+                    beginStage(connection, ProgressStage.GA_SEARCH);
                     update(connection, "UPDATE sandbox_management_job SET job_status='RUNNING',updated_at=CURRENT_TIMESTAMP(6) WHERE job_id=?", jobId);
                 } else {
                     update(connection, "UPDATE sandbox_optimization_job SET best_execution_id=? WHERE job_id=?", executionId, jobId);

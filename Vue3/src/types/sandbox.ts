@@ -99,6 +99,23 @@ export interface SandboxProgress {
   recordedLoops: number | null
   percent: number | null
 }
+export type SandboxOptimizationStage = 'PREPARING' | 'HEURISTIC_SOURCE' | 'BASELINE' |
+  'HEURISTIC_SEED' | 'GA_SEARCH' | 'FINALIZING' | 'COMPLETE'
+export interface SandboxOptimizationProgress {
+  stage: SandboxOptimizationStage
+  seedOrigin: 'CACHE' | 'LEDGER' | 'RUN' | null
+  seedEvaluationSkipped: boolean
+  stopReason: string | null
+  overall: { resolvedStages: number; totalStages: number }
+  currentRun: {
+    executionId: string
+    kind: 'HEURISTIC_SOURCE' | 'BASELINE' | 'HEURISTIC_SEED' | 'CANDIDATE'
+    activity: 'STARTING' | 'SIMULATING' | 'VERIFYING' | 'VERIFIED' | 'STOPPED'
+    recordedLoops: number
+    requestedLoops: number
+    candidateNumber?: number
+  } | null
+}
 export interface SandboxJobView {
   artifactVersion: 'sandbox-job-view/v1'
   jobId: string
@@ -111,6 +128,7 @@ export interface SandboxJobView {
   attentionRequired: boolean
   cancellationRequested: boolean
   progress: SandboxProgress
+  optimizationProgress?: SandboxOptimizationProgress | null
   actions: {
     canCancel: boolean
     cancelDisabledReason: 'INSPECTION_REQUIRED' | 'REQUEST_ALREADY_ACCEPTED' | 'PHASE_NOT_CANCELLABLE' | 'TASK_TERMINAL' | null

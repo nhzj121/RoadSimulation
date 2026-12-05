@@ -36,11 +36,18 @@ public final class SandboxRunSpecificationStore {
     public static final String START_REQUEST_CONTROL_SCHEMA_VERSION = "sandbox-control-schema/v9";
 
     public static final String OPTIMIZATION_CONTROL_SCHEMA_VERSION = "sandbox-control-schema/v10";
+    public static final String OPTIMIZATION_PROGRESS_CONTROL_SCHEMA_VERSION = "sandbox-control-schema/v11";
+
+    public static boolean supportsOptimizationControlSchema(String version) {
+        return OPTIMIZATION_CONTROL_SCHEMA_VERSION.equals(version)
+                || OPTIMIZATION_PROGRESS_CONTROL_SCHEMA_VERSION.equals(version);
+    }
 
     public static boolean supportsV2ControlSchema(String version) {
         return version != null && java.util.Set.of(V2_CONTROL_SCHEMA_VERSION, EXECUTION_CONTROL_SCHEMA_VERSION,
                 JOURNAL_CONTROL_SCHEMA_VERSION, MANAGEMENT_CONTROL_SCHEMA_VERSION, LIFECYCLE_CONTROL_SCHEMA_VERSION,
-                START_REQUEST_CONTROL_SCHEMA_VERSION, OPTIMIZATION_CONTROL_SCHEMA_VERSION).contains(version);
+                START_REQUEST_CONTROL_SCHEMA_VERSION, OPTIMIZATION_CONTROL_SCHEMA_VERSION,
+                OPTIMIZATION_PROGRESS_CONTROL_SCHEMA_VERSION).contains(version);
     }
 
     private final String jdbcUrl;

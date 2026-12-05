@@ -115,7 +115,8 @@ public final class SandboxExecutionLease implements AutoCloseable {
                         SandboxRunSpecificationStore.MANAGEMENT_CONTROL_SCHEMA_VERSION,
                         SandboxRunSpecificationStore.LIFECYCLE_CONTROL_SCHEMA_VERSION,
                         SandboxRunSpecificationStore.START_REQUEST_CONTROL_SCHEMA_VERSION,
-                        SandboxRunSpecificationStore.OPTIMIZATION_CONTROL_SCHEMA_VERSION).contains(rows.getString(1))) {
+                        SandboxRunSpecificationStore.OPTIMIZATION_CONTROL_SCHEMA_VERSION,
+                        SandboxRunSpecificationStore.OPTIMIZATION_PROGRESS_CONTROL_SCHEMA_VERSION).contains(rows.getString(1))) {
                     throw new SandboxWorkspaceException("EXECUTION_CONTROL_SCHEMA_NOT_READY",
                             "Provision the additive sandbox-control-schema/v6 upgrade before execution");
                 }

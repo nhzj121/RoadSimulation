@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import org.example.roadsimulation.sandbox.run.SandboxRunSpecificationStore;
 import org.example.roadsimulation.sandbox.workspace.SandboxWorkspaceException;
 
 import java.sql.*;
@@ -43,9 +44,10 @@ public final class SandboxBusinessFactCapture {
                 "SELECT control_schema_version FROM sandbox_workspace_marker WHERE marker_id=1")) {
             if (rows.next()) {
                 String version = rows.getString(1);
-                if (Set.of("sandbox-control-schema/v7", "sandbox-control-schema/v8", "sandbox-control-schema/v9",
-                        "sandbox-control-schema/v10").contains(version)) expectedTables.add("sandbox_management_job");
-                if ("sandbox-control-schema/v10".equals(version))
+                boolean optimization = SandboxRunSpecificationStore.supportsOptimizationControlSchema(version);
+                if (optimization || Set.of("sandbox-control-schema/v7", "sandbox-control-schema/v8",
+                        "sandbox-control-schema/v9").contains(version)) expectedTables.add("sandbox_management_job");
+                if (optimization)
                     expectedTables.addAll(Set.of("sandbox_optimization_job", "sandbox_optimization_attempt"));
             }
         }
