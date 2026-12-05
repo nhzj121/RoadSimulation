@@ -2,6 +2,7 @@ package org.example.roadsimulation.sandbox.optimization;
 
 import org.example.roadsimulation.sandbox.management.SandboxManagementSettings;
 import org.example.roadsimulation.sandbox.management.SandboxOptimizationJobStore;
+import org.example.roadsimulation.sandbox.management.SandboxOptimizationJobStore.ProgressStage;
 import org.example.roadsimulation.sandbox.workspace.SandboxWorkspaceException;
 
 import java.io.IOException;
@@ -179,20 +180,29 @@ public final class GlobalPlanSearch {
         var baselinePlan = session.baseline().plan();
         GlobalPlan heuristicSeed = null;
         if (seedCache != null && !session.problem().catalog().tasks().isEmpty()) {
+            beginStage(job, ProgressStage.HEURISTIC_SOURCE);
             var acquired = session.acquireHeuristicSeed(seedCache);
             boolean duplicate = baselinePlan.equals(acquired.seed().plan());
             write(output.resolve("heuristic-seed.json"), Map.of("acquisition", acquired, "duplicateOfGreedy", duplicate));
             if (!duplicate) heuristicSeed = acquired.seed().plan();
             checkpoint.requireActive();
+            if (job != null) {
+                try { job.seedAcquired(acquired.origin().name(), duplicate); }
+                catch (java.sql.SQLException failure) { throw new IOException("Cannot record heuristic seed acquisition", failure); }
+            }
+        } else {
+            beginStage(job, ProgressStage.BASELINE);
         }
         var evaluation = new Evaluation() {
             public SandboxCandidateEvaluator.Attempt baseline() throws IOException {
                 return session.evaluateBaseline(SandboxCandidateEvaluator.CacheMode.USE);
             }
             public SandboxCandidateEvaluator.Attempt candidate(GlobalPlan plan) throws IOException {
+                beginStage(job, ProgressStage.GA_SEARCH);
                 return session.evaluateCandidate(plan, SandboxCandidateEvaluator.CacheMode.USE);
             }
             public SandboxCandidateEvaluator.Attempt seed(GlobalPlan plan) throws IOException {
+                beginStage(job, ProgressStage.HEURISTIC_SEED);
                 return session.evaluateCandidate(plan, SandboxCandidateEvaluator.CacheMode.USE, "HEURISTIC_SEED");
             }
             public int launched() { return session.launchedWorkers(); }
@@ -214,6 +224,9 @@ public final class GlobalPlanSearch {
         }
         var result = search(request, session.simulationRootSeed(), baselinePlan, evaluation, proposer,
                 checkpoint, start, limits, heuristicSeed);
+        if (result.stop() == Stop.EVALUATION_BUDGET || result.stop() == Stop.GENERATION_BUDGET) {
+            beginStage(job, ProgressStage.FINALIZING);
+        }
         if (cargoReinsert) write(output.resolve("timed-moves.json"), moves);
         write(output.resolve("search.json"), result);
         if (result.steps().stream().noneMatch(step -> Stop.EVALUATION_IO_FAILED.name().equals(step.status())))
@@ -223,6 +236,12 @@ public final class GlobalPlanSearch {
             write(output.resolve("fulfillment.json"), session.fulfillment(result.baseline().executionId(),
                     result.selected().executionId()));
         return result;
+    }
+
+    private static void beginStage(SandboxOptimizationJobStore job, ProgressStage stage) throws IOException {
+        if (job == null) return;
+        try { job.beginStage(stage); }
+        catch (java.sql.SQLException failure) { throw new IOException("Cannot record optimization stage " + stage, failure); }
     }
 
     private static SandboxWorkspaceException cancelled() {

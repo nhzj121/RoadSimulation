@@ -7,23 +7,26 @@
     <el-button :disabled="loading" @click="refresh">重新查询</el-button>
     <p v-if="lastUpdated && stale">当前状态暂不可获取，以下为上次信息。</p>
     <section v-if="view">
-      <h2>{{ taskLabel(view.status) }}</h2>
-      <p>任务编号：{{ view.jobId }}</p><p>规格：{{ view.runSpecKey }} / Revision {{ view.revision }}</p>
-      <p>执行记录：{{ view.executionId || '尚未创建' }}；进程观察：{{ view.workerObservation }}</p>
-      <template v-if="view.progress.requestedLoops !== null && view.progress.recordedLoops !== null">
-        <el-progress :percentage="Math.round(Math.min(100, view.progress.percent || 0) * 100) / 100" />
-        <p>已完整记录 {{ view.progress.recordedLoops }} / {{ view.progress.requestedLoops }} 轮。达到100%不等于核验收尾完成。</p>
+      <SandboxOptimizationTaskProgress v-if="view.optimizationProgress" :job="view" :progress="view.optimizationProgress" />
+      <template v-else>
+        <h2>{{ taskLabel(view.status) }}</h2>
+        <p>任务编号：{{ view.jobId }}</p><p>规格：{{ view.runSpecKey }} / Revision {{ view.revision }}</p>
+        <p>执行记录：{{ view.executionId || '尚未创建' }}；进程观察：{{ view.workerObservation }}</p>
+        <template v-if="view.progress.requestedLoops !== null && view.progress.recordedLoops !== null">
+          <el-progress :percentage="Math.round(Math.min(100, view.progress.percent || 0) * 100) / 100" />
+          <p>已完整记录 {{ view.progress.recordedLoops }} / {{ view.progress.requestedLoops }} 轮。达到100%不等于核验收尾完成。</p>
+        </template>
+        <p v-else>当前暂无任务轮次进度。</p>
       </template>
-      <p v-else>当前暂无任务轮次进度。</p>
       <el-alert v-if="view.attentionRequired || view.status === 'INTERRUPTED'" :title="`需要人工检查：${view.failureCode || view.workerObservation}。任务编号：${view.jobId}。请使用内部inspect-job/close-abnormal-job流程；页面不提供强制解锁。`" type="warning" :closable="false" />
       <p v-if="view.failureCode === 'TIMEOUT'" role="status">
         单次执行超时。{{ view.executionId ? '可查看超时前已验账的最佳方案。' : '暂无可用优化结果。' }}
       </p>
-      <p v-else-if="view.failureCode">原因：{{ view.failureCode }}；阶段：{{ view.failurePhase || view.phase }}</p>
+      <p v-else-if="view.failureCode && view.optimizationProgress?.stopReason !== 'NO_DEMAND'">原因：{{ view.failureCode }}；阶段：{{ view.failurePhase || view.phase }}</p>
       <el-button type="warning" :disabled="!canCancel || cancelling" @click="requestCancel">请求安全取消</el-button>
       <p v-if="view.cancellationRequested && !terminalStatuses.has(view.status)">取消请求已记录。等待完整轮次边界及核验；业务或收尾失败仍可能得到FAILED，不保证最终CANCELLED。</p>
       <p v-if="view.status === 'CANCELLED'">取消已完成，已提交的仿真记录保留。</p>
-      <p v-if="view.status === 'SUCCEEDED'">任务已完成。结果及逐轮地图按执行编号独立保存。</p>
+      <p v-if="view.status === 'SUCCEEDED' && view.optimizationProgress?.stopReason !== 'NO_DEMAND'">任务已完成。结果及逐轮地图按执行编号独立保存。</p>
       <router-link v-if="view.executionId && !view.attentionRequired && view.status !== 'INTERRUPTED'" :to="`/sandbox/executions/${view.executionId}/results`">查看结果</router-link>
     </section>
     <h2>任务列表</h2><p v-if="activeId">工作库当前占位：<router-link :to="`/sandbox/jobs/${activeId}`">{{ activeId }}</router-link></p>
@@ -39,6 +42,7 @@
 import { computed, onMounted, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessageBox } from 'element-plus'
+import SandboxOptimizationTaskProgress from '../components/sandbox/SandboxOptimizationTaskProgress.vue'
 import { sandboxApi, SandboxApiError } from '../api/sandbox'
 import type { SandboxJobView, SandboxJobList } from '../types/sandbox'
 import { canCancelTask, taskLabel, terminalStatuses } from '../sandbox/execution'

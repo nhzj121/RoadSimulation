@@ -196,6 +196,8 @@ $startRequestSchemaPath = Join-Path $PSScriptRoot '..\src\main\resources\sandbox
 $sql += "`n" + (Get-Content -LiteralPath $startRequestSchemaPath -Raw)
 $optimizationSchemaPath = Join-Path $PSScriptRoot '..\src\main\resources\sandbox\schema\sandbox-control-schema-v10.sql'
 $sql += "`n" + (Get-Content -LiteralPath $optimizationSchemaPath -Raw)
+$optimizationProgressSchemaPath = Join-Path $PSScriptRoot '..\src\main\resources\sandbox\schema\sandbox-control-schema-v11.sql'
+$sql += "`n" + (Get-Content -LiteralPath $optimizationProgressSchemaPath -Raw)
 $sql += "`nSELECT RELEASE_LOCK('roadsimulation:sandbox:prepare');"
 
 $oldAdminPassword = $env:MYSQL_PWD
