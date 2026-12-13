@@ -58,18 +58,18 @@
 
       <div class="evaluation-overview__objectives">
         <article
-          v-for="(metricId, index) in objectiveMetricIds"
+          v-for="metricId in objectiveMetricIds"
           :key="metricId"
           class="evaluation-overview__objective"
           :class="metricCardClass(metricById(metricId))"
         >
           <div class="evaluation-overview__objective-head">
-            <span>目标 {{ index + 1 }}</span>
-            <small>{{ metricStatusText(metricById(metricId)) }}</small>
+            <span>{{ direction(metricId) }}</span>
+            <small>{{ objectiveStatus(metricById(metricId)) }}</small>
           </div>
-          <strong>{{ formatMetric(metricById(metricId)) }}</strong>
+          <strong>{{ objectiveText(metricById(metricId), snapshot?.contractVersion) }}</strong>
           <p :title="metricById(metricId)?.reason || ''">
-            {{ metricById(metricId)?.displayName || metricId }}
+            {{ objectiveName(metricId) }}
           </p>
         </article>
       </div>
@@ -102,7 +102,7 @@
           </div>
           <select v-model="selectedTrendMetricId" aria-label="趋势指标">
             <option v-for="metricId in objectiveMetricIds" :key="metricId" :value="metricId">
-              {{ metricById(metricId)?.displayName || objectiveFallbackNames[metricId] }}
+              {{ objectiveName(metricId) }}
             </option>
           </select>
         </div>
@@ -137,7 +137,7 @@
           </svg>
           <div class="evaluation-overview__chart-caption">
             <span>{{ trendStartLoopLabel }}</span>
-            <strong>{{ formatMetric(metricById(selectedTrendMetricId)) }}</strong>
+            <strong>{{ objectiveText(metricById(selectedTrendMetricId), snapshot?.contractVersion) }}</strong>
             <span>{{ trendEndLoopLabel }}</span>
           </div>
         </div>
@@ -159,6 +159,7 @@
 </template>
 
 <script setup lang="ts">
+import {chartNumber, objectiveIds as objectiveMetricIds, objectiveName, direction, objectiveText, objectiveStatus} from '../utils/evaluationObjectives'
 import { computed, onMounted, onUnmounted, ref } from 'vue';
 import { ElButton } from 'element-plus';
 import { fetchLatestEvaluationSnapshot, isEvaluationRequestCanceled } from '../api/evaluationApi';
@@ -169,19 +170,6 @@ const emit = defineEmits<{ (event: 'open-full'): void }>();
 
 const POLL_INTERVAL_MS = 1000;
 const MAX_TREND_SNAPSHOTS = 30;
-const objectiveMetricIds = Object.freeze([
-  'emptyMileageRatio',
-  'capacityWasteRatio',
-  'unmetDemandRatio',
-  'carbonIntensity'
-]);
-const objectiveFallbackNames: Record<string, string> = {
-  emptyMileageRatio: '全局车辆空载里程率',
-  capacityWasteRatio: '全局里程加权运力浪费率',
-  unmetDemandRatio: '全局运输需求未达成率',
-  carbonIntensity: '全局单位有效吨公里碳排放'
-};
-
 const snapshot = ref<EvaluationSnapshot | null>(null);
 const waitingForSnapshot = ref(true);
 const networkError = ref('');
@@ -423,7 +411,7 @@ const trendLastPoint = computed(() => {
 
 const selectedTrendMetric = computed(() => metricById(selectedTrendMetricId.value));
 const selectedTrendLabel = computed(() =>
-  selectedTrendMetric.value?.displayName || objectiveFallbackNames[selectedTrendMetricId.value]
+  objectiveName(selectedTrendMetricId.value)
 );
 const trendMaxLabel = computed(() => formatTrendValue(trendBounds.value.max));
 const trendMinLabel = computed(() => formatTrendValue(trendBounds.value.min));
@@ -432,8 +420,8 @@ const trendEndLoopLabel = computed(() => trendSamples.value.length ? `Loop ${tre
 
 function formatTrendValue(value: number): string {
   const unit = selectedTrendMetric.value?.unit;
-  if (unit === 'ratio') return `${(value * 100).toFixed(1)}%`;
-  return new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 2 }).format(value);
+  if (unit === 'ratio') return chartNumber(selectedTrendMetricId.value, value * 100) + '%';
+  return chartNumber(selectedTrendMetricId.value, value);
 }
 
 function readErrorMessage(error: unknown): string {

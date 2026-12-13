@@ -1,8 +1,8 @@
 <template>
-  <section class="final-bars" aria-label="单指标最终结果对比"><h3>{{ metric.displayName }} · 最终结果</h3>
+  <section class="final-bars" aria-label="单指标最终结果对比"><h3>{{ objectiveName(metric.metricId, metric.displayName) }} · 最终结果</h3>
     <p v-if="!metric.comparable">{{ comparisonReason(metric.reason) }}；请查看双方原值与状态。</p>
     <div v-else-if="metric.unit==='boolean'" class="states"><p>A：{{ comparisonValue(metric.left) }}</p><p>B：{{ comparisonValue(metric.right) }}</p></div>
-    <svg v-else viewBox="0 0 720 170" role="img" :aria-label="`${metric.displayName}，A ${comparisonValue(metric.left)}，B ${comparisonValue(metric.right)}`">
+    <svg v-else viewBox="0 0 720 170" role="img" :aria-label="`${objectiveName(metric.metricId, metric.displayName)}，A ${comparisonValue(metric.left)}，B ${comparisonValue(metric.right)}`">
       <line :x1="position(0)" :x2="position(0)" y1="15" y2="145" stroke="#a8bacd" />
       <g v-for="(m,i) in [metric.left,metric.right]" :key="i"><text x="12" :y="48+i*70">{{ i===0?'A':'B' }}</text><rect :x="Math.min(position(0),position(m?.value || 0))" :y="25+i*70" :width="Math.abs(position(m?.value || 0)-position(0))" height="34" :fill="comparisonColors[i]" /><text x="510" :y="48+i*70">{{ comparisonValue(m) }}</text></g>
     </svg>
@@ -10,6 +10,7 @@
   </section>
 </template>
 <script setup lang="ts">
+import {objectiveName} from '../../utils/evaluationObjectives'
 import type { SandboxMetricComparison } from '../../types/sandbox-comparison'
 import {comparisonColors,comparisonReason,comparisonValue,comparisonDelta,comparisonRelative} from '../../sandbox/comparison'
 const props=defineProps<{metric:SandboxMetricComparison}>()

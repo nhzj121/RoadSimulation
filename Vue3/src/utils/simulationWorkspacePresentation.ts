@@ -1,3 +1,4 @@
+import {chartNumber, objectiveName} from './evaluationObjectives'
 import type { EvaluationSnapshot } from '../types/evaluation';
 import type { DomainChartModel } from './evaluationDomainPresentation';
 import { toChartValue } from './evaluationPresentation';
@@ -44,7 +45,7 @@ export function mainWorkspaceCostOption(option: Record<string, unknown>): Record
   return { ...option, graphic: [] };
 }
 
-/** 四目标小趋势仅转换当前运行的已有快照；缺失/异常点保留 null，不补零。 */
+/** 优化指标小趋势仅转换当前运行的已有快照；缺失/异常点保留 null，不补零。 */
 export function objectiveSparkline(snapshot: EvaluationSnapshot, history: EvaluationSnapshot[], metricId: string, color: string): Record<string, unknown> | null {
   const ordered = evaluationTrendPoints(snapshot, history);
   const values = ordered.map(item => {
@@ -58,10 +59,10 @@ export function objectiveSparkline(snapshot: EvaluationSnapshot, history: Evalua
   return {
     animation: false, color: [color], grid: { left: 3, right: 3, top: 5, bottom: 3 },
     tooltip: { trigger: 'axis', confine: true, valueFormatter: (value: number | null) => value === null ? '无可用值'
-      : `${Number(value).toFixed(2)}${ratio ? '%' : ` ${unit}`}` },
+      : `${chartNumber(metricId, Number(value))}${ratio ? '%' : ` ${unit}`}` },
     xAxis: { type: 'category', boundaryGap: false, show: false, data: ordered.map(item => item.label) },
     yAxis: { type: 'value', show: false, min: 0, ...(ratio ? { max: 100 } : {}) },
-    series: [{ name: snapshot.metrics?.[metricId]?.displayName || metricId, type: 'line', smooth: false, connectNulls: false,
+    series: [{ name: objectiveName(metricId, snapshot.metrics?.[metricId]?.displayName), type: 'line', smooth: false, connectNulls: false,
       showSymbol: values.length === 1, symbolSize: 4, lineStyle: { width: 1.5 }, data: values }]
   };
 }

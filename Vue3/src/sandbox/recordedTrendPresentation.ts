@@ -1,3 +1,4 @@
+import { objectiveName, objectives, supportedContract } from '../utils/evaluationObjectives'
 import type { EvaluationSnapshot } from '../types/evaluation'
 
 export interface RecordedTrendPoint {
@@ -5,16 +6,14 @@ export interface RecordedTrendPoint {
   status: string; reason: string; unit: string; raw: number | null; value: number | null
 }
 export interface RecordedTrendModel {
-  name: string; axisUnit: string; points: RecordedTrendPoint[]; message: string
+  recordedName?: string; name: string; axisUnit: string; points: RecordedTrendPoint[]; message: string
   range: { min: number; max: number; interval:number }; available: number
   plotStartIndex: number; bands: RecordedTrendBand[]
 }
 export interface RecordedTrendBand {
   kind: 'high' | 'middle' | 'main'; min: number; max: number; interval: number
 }
-const objectiveUnits: Record<string,string> = {
-  emptyMileageRatio:'ratio', capacityWasteRatio:'ratio', unmetDemandRatio:'ratio', carbonIntensity:'kgCO2e/(t·km)',
-}
+const objectiveUnits: Record<string,string> = Object.fromEntries(objectives.map(o => [o.metricId, o.unit]))
 const escape = (v:string) => v.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;').replaceAll("'",'&#039;')
 
 /** Display bounds only: never change, discard or clamp a recorded value. */
@@ -40,7 +39,7 @@ export function recordedAxisNumber(value:number) {
 }
 export function buildRecordedTrend(snapshots:EvaluationSnapshot[],id:string):RecordedTrendModel {
   const first=snapshots.find(s=>s.metrics[id])?.metrics[id],unit=objectiveUnits[id]
-  const compatible=!!unit && snapshots.every(s=>s.contractVersion==='1.9' && (!s.metrics[id] || s.metrics[id].metricId===id && s.metrics[id].unit===unit))
+  const compatible=!!unit && snapshots.every(s=>supportedContract(s.contractVersion) && (!s.metrics[id] || s.metrics[id].metricId===id && s.metrics[id].unit===unit))
   const points=snapshots.map(s=>{
     const m=s.metrics[id],raw=m?.value ?? null
     const usable=compatible && m?.status==='AVAILABLE' && raw!==null && Number.isFinite(raw) && raw>=0 && (unit!=='ratio' || raw<=1)
@@ -61,9 +60,9 @@ export function buildRecordedTrend(snapshots:EvaluationSnapshot[],id:string):Rec
     if(middle.length) bands.push({kind:'middle',min:Math.max(2,Math.floor(Math.min(...middle)/2)*2),max:10,interval:2})
     bands.push({kind:'main',min:0,max:2,interval:.5})
   }
-  return {name:first?.displayName || id,axisUnit:unit==='ratio'?'%':unit || '',points,range:recordedTrendRange(values),available:values.length,
+  return {recordedName:first?.displayName,name:objectiveName(id, first?.displayName),axisUnit:unit==='ratio'?'%':unit || '',points,range:recordedTrendRange(values),available:values.length,
     plotStartIndex,bands,
-    message:!compatible?'历史契约、指标身份或单位与当前绘图规则不兼容；请查看下方记录原值，不共用数值轴。':!values.length?'本区间没有可绘制的有效值；状态和原因保留在记录明细中。':''}
+    message:!first?'未记录':!compatible?'历史契约、指标身份或单位与当前绘图规则不兼容；请查看下方记录原值，不共用数值轴。':!values.length?'本区间没有可绘制的有效值；状态和原因保留在记录明细中。':''}
 }
 export function recordedPointTooltip(model:RecordedTrendModel,index:number) {
   const p=model.points[index];if(!p)return ''
@@ -72,6 +71,7 @@ export function recordedPointTooltip(model:RecordedTrendModel,index:number) {
     `仿真时间：${escape(p.simTime)}`,`显示值：${escape(display)}`,
     `记录原值：${escape(p.raw===null?'—':String(p.raw))} ${escape(p.unit)}`,
     `状态：${escape(p.status)} · 快照 ${escape(p.snapshotStatus)}`,
+    ...(model.recordedName && model.recordedName !== model.name ? ['记录名称：'+escape(model.recordedName)] : []),
     ...(p.reason?[`原因：${escape(p.reason)}`]:[])].join('<br/>')
 }
 export function recordedTrendOption(model:RecordedTrendModel,size:{width?:number;height?:number}={}) {

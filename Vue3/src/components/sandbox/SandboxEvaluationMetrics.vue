@@ -2,9 +2,15 @@
   <section v-if="snapshot" class="snapshot-display">
     <el-alert v-if="unknownContract" :title="`历史评价契约 ${snapshot.contractVersion}：只显示记录原值、单位与状态，不套用当前公式或补项。`" type="warning" :closable="false" />
     <section class="evaluation-card core-evaluation" aria-label="本轮核心评价">
-      <div class="metric-section-heading"><span>RECORDED EVALUATION</span><h2>四个全局目标</h2><p class="snapshot-meta">第{{ snapshot.loopIndex + 1 }}轮（loopIndex={{ snapshot.loopIndex }}） · {{ snapshot.simTime }} · 快照 {{ snapshot.snapshotStatus }}</p></div>
-      <div class="objectives"><article v-for="id in displayedObjectives" :key="id" :class="{ 'is-service': id === 'waitingServiceCompliant' }"><h3>{{ snapshot.metrics[id].displayName }}</h3><strong>{{ formatRecordedMetric(snapshot.metrics[id], unknownContract) }}</strong><p>{{ snapshot.metrics[id].status }} · {{ snapshot.metrics[id].reason || '无额外原因' }}</p></article></div>
-      <p class="metric-caption">累计值与比例直接采用所选轮次记录，不重新计算或补值。</p>
+      <div class="metric-section-heading"><span>RECORDED EVALUATION</span><h2>全局优化指标</h2><p class="snapshot-meta">第{{ snapshot.loopIndex + 1 }}轮（loopIndex={{ snapshot.loopIndex }}） · {{ snapshot.simTime }} · 快照 {{ snapshot.snapshotStatus }}</p></div>
+      <div class="objectives">
+        <article v-for="id in displayedObjectives" :key="id" :title="objective(id)?.hint">
+          <h3>{{ objectiveName(id) }}</h3>
+          <strong>{{ objectiveText(snapshot.metrics[id], snapshot.contractVersion) }}</strong>
+          <p>{{ direction(id) }} · {{ snapshot.metrics[id]?.reason || objectiveStatus(snapshot.metrics[id]) }}</p>
+        </article>
+      </div>
+      <p class="metric-caption">按所选轮次统计。末端运输吨位已包含在累计运输吨位中。</p>
     </section>
     <!-- Presentation slot only: the parent retains every trend request and control. -->
     <slot name="trends" />
@@ -20,6 +26,7 @@
   </section><section v-else class="snapshot-empty"><p>暂无评价</p><slot name="trends" /></section>
 </template>
 <script setup lang="ts">
+import {objective,objectiveName,objectiveText,objectiveStatus,direction,supportedContract} from '../../utils/evaluationObjectives'
 import { computed } from 'vue'
 import type { EvaluationSnapshot, EvaluationMetricValue } from '../../types/evaluation'
 import { objectiveIds, formatRecordedMetric } from '../../sandbox/results'
@@ -27,8 +34,8 @@ import SandboxRecordedMetricDomains from './SandboxRecordedMetricDomains.vue'
 import type { SandboxRecordedContext } from '../../types/sandbox-service-activity'
 const props = defineProps<{snapshot: EvaluationSnapshot | null;recordContext?:SandboxRecordedContext}>()
 const emit = defineEmits<{(event:'record-error',error:unknown):void}>()
-const unknownContract = computed(() => props.snapshot?.contractVersion !== '1.9')
-const displayedObjectives = computed(() => objectiveIds.filter(id => props.snapshot?.metrics[id]))
+const unknownContract = computed(() => !supportedContract(props.snapshot?.contractVersion))
+const displayedObjectives = computed(() => unknownContract.value ? objectiveIds.filter(id => props.snapshot?.metrics[id]) : objectiveIds)
 const groups = computed(() => {
   const grouped = new Map<string, EvaluationMetricValue[]>()
   Object.values(props.snapshot?.metrics || {}).forEach(m => { const list = grouped.get(m.category) || []; list.push(m); grouped.set(m.category, list) })
@@ -36,21 +43,21 @@ const groups = computed(() => {
 })
 </script>
 <style scoped>
-.snapshot-display, .snapshot-empty { min-width: 0; }
+.snapshot-display, .snapshot-empty { min-width: 0; color: #52677e; }
 .snapshot-display > .el-alert { margin-bottom: 16px; }
 .evaluation-card { padding: 22px 24px; background: #fff; border: 1px solid #e4e7ed; border-radius: 10px; margin-bottom: 20px; box-shadow: 0 2px 6px rgba(31,45,61,.025); min-width: 0; }
 .metric-section-heading > span { display: block; color: #77889a; font-size: 10px; font-weight: 600; letter-spacing: 1.4px; margin-bottom: 5px; }
 .metric-section-heading h2 { color: #303133; font-size: 18px; font-weight: 600; line-height: 1.5; }
 .snapshot-meta { font-size: 12px; margin-top: 8px; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
-.objectives { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 14px; margin-top: 18px; }
+.objectives { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 14px; margin-top: 18px; }
 .objectives article { min-width: 0; padding: 18px 20px 16px; border: 1px solid #e1e9f2; border-top: 3px solid #409eff; border-radius: 8px; background: #fbfcfe; }
 .objectives h3 { font-size: 13px; font-weight: 500; color: #52677e; line-height: 1.6; }
 .objectives strong { display: block; margin-top: 14px; color: #24394f; font-size: 29px; line-height: 1.4; font-weight: 600; letter-spacing: -.4px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
-.objectives article p { margin-top: 12px; font-size: 11px; line-height: 1.7; overflow-wrap: anywhere; }
+.objectives article p { color: #52677e; margin-top: 12px; font-size: 11px; line-height: 1.7; overflow-wrap: anywhere; }
 .objectives .is-service { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(170px,1fr) minmax(100px,.6fr) minmax(0,2fr); align-items: center; gap: 18px; border-top: 1px solid #e1e9f2; border-left: 3px solid #8b9fb5; padding: 15px 20px; background: #f7f9fc; }
 .objectives .is-service strong { margin-top: 0; font-size: 23px; }
 .objectives .is-service p { margin-top: 0; }
-.metric-caption { font-size: 12px; line-height: 1.8; margin-top: 14px; }
+.metric-caption { color: #52677e; font-size: 12px; line-height: 1.8; margin-top: 14px; }
 .metric-group { margin-top: 22px; min-width: 0; }
 .metric-group > h3 { padding-left: 10px; border-left: 3px solid #a6bdd6; margin-bottom: 10px; color: #52677e; font-size: 12px; font-weight: 600; letter-spacing: .6px; overflow-wrap: anywhere; }
 .metric-table { overflow-x: auto; border: 1px solid #e5eaf0; border-radius: 7px; }

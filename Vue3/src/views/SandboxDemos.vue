@@ -6,10 +6,10 @@
     <template v-if="data">
       <p>基线：{{ data.baselineId }} · 目录生成时间：{{ data.generatedAt }}</p>
       <section class="pairs"><article v-for="pair in data.comparisons" :key="pair.title"><h2>{{ pair.title }}</h2><p>{{ title(pair.left) }} ↔ {{ title(pair.right) }}</p><router-link :to="{path:'/sandbox/comparison',query:{left:pair.leftExecutionId,right:pair.rightExecutionId}}">查看完整趋势与最终结果</router-link></article></section>
-      <h2>运行记录</h2><p>四目标为最终轮记录值；缺失状态保留。单个种子的结果用于展示，不代表算法统计优劣。</p>
+      <h2>运行记录</h2><p>六项指标取最终轮记录值，缺失状态保留。单个种子的结果用于展示，不代表算法统计优劣。</p>
       <section class="runs"><article v-for="entry in data.entries" :key="entry.id"><h3>{{ entry.title }}</h3>
         <p>{{ data.fleets[entry.scenarioKey].vehicleCount }}辆 · 总额定载重{{ data.fleets[entry.scenarioKey].ratedPayloadTonnes }}吨 · 容积{{ data.fleets[entry.scenarioKey].cargoVolumeCubicMeters }}m³</p>
-        <dl><template v-for="id in objectiveIds" :key="id"><dt>{{ entry.finalMetrics[id]?.displayName || id }}</dt><dd>{{ entry.finalMetrics[id] ? formatRecordedMetric(entry.finalMetrics[id]) : '未记录' }}</dd></template></dl>
+        <dl><template v-for="id in objectiveIds" :key="id"><dt>{{ objectiveName(id) }}</dt><dd>{{ entry.finalMetrics[id] ? formatRecordedMetric(entry.finalMetrics[id]) : '未记录' }}</dd></template></dl>
         <p>{{ entry.runSpecKey }} / Revision {{ entry.revision }}</p><router-link :to="`/sandbox/executions/${entry.executionId}/results`">查看该次结果</router-link>
       </article></section>
       <p class="note">{{ data.interpretation }} 相同随机种子不保证策略变化后的实际事件轨迹完全相同。</p>
@@ -17,6 +17,7 @@
   </main>
 </template>
 <script setup lang="ts">
+import {objectiveName} from '../utils/evaluationObjectives'
 import {ref,onMounted,onBeforeUnmount} from 'vue'
 import {parseDemoResults} from '../sandbox/demo'
 import type {DemoResults} from '../sandbox/demo'

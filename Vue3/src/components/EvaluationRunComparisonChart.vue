@@ -28,6 +28,7 @@
 </template>
 
 <script setup lang="ts">
+import { objectiveDelta, chartNumber, objective, signed } from '../utils/evaluationObjectives'
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import type { EvaluationRunComparison } from '../types/evaluation';
 import {
@@ -57,6 +58,7 @@ const chartAriaLabel = computed(() => {
 const deltaText = computed(() => {
   const metric = viewModel.value?.metric;
   if (!metric || metric.rightMinusLeft === null) return '--';
+  if (objective(metric.metricId)) return objectiveDelta(metric.metricId, metric.rightMinusLeft);
   const chartDelta = toChartValue(metric.rightMinusLeft, metric.unit);
   if (chartDelta === null) return '--';
   const prefix = chartDelta > 0 ? '+' : '';
@@ -66,8 +68,7 @@ const deltaText = computed(() => {
 const relativeText = computed(() => {
   const ratio = viewModel.value?.metric.relativeChangeRatio;
   if (ratio === null || ratio === undefined || !Number.isFinite(ratio)) return '--';
-  const prefix = ratio > 0 ? '+' : '';
-  return `${prefix}${formatEvaluationNumber(ratio * 100, 2)}%`;
+  return signed(ratio * 100, 2) + '%';
 });
 
 function getECharts(): any | null {
@@ -130,7 +131,7 @@ async function renderChart(): Promise<void> {
       label: {
         show: true,
         position: 'top',
-        formatter: (params: any) => `${formatEvaluationNumber(Number(params.value), 2)}${current.axisUnit ? ` ${current.axisUnit}` : ''}`
+        formatter: (params: any) => `${objective(current.metric.metricId) ? chartNumber(current.metric.metricId, Number(params.value)) : formatEvaluationNumber(Number(params.value), 2)}${current.axisUnit ? ` ${current.axisUnit}` : ''}`
       },
       emphasis: { focus: 'self' }
     }]

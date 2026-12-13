@@ -28,7 +28,40 @@ public final class EvaluationMetricCatalog {
     // Phase 9A-2：1.7 将已冻结的九项等待指标接入运行隔离的事实账本。
     // Phase 9B-1：1.8 冻结确定性交付 SLA、交付逾期和任务准时聚合口径；事实仍待后续接入。
     // Phase 9B-3：交付逾期数与准时完成率正式接入当前运行事实账本。
-    public static final String CONTRACT_VERSION = "1.9";
+    public static final String CONTRACT_VERSION = "1.10";
+    public static final String LEGACY_VERSION = "1.9";
+
+    private static final Set<String> SHARED_OBJECTIVES = Set.of(
+            GLOBAL_EMPTY_MILEAGE_RATIO.getMetricId(), GLOBAL_CAPACITY_WASTE_RATIO.getMetricId(),
+            GLOBAL_UNMET_DEMAND_RATIO.getMetricId(), GLOBAL_CARBON_INTENSITY.getMetricId(),
+            CARGO_DELIVERED_TONNES.getMetricId());
+
+    public static boolean supported(String version) {
+        return CONTRACT_VERSION.equals(version) || LEGACY_VERSION.equals(version);
+    }
+
+    public static boolean comparable(String left, String right, String id) {
+        return supported(left) && supported(right) && (left.equals(right) || SHARED_OBJECTIVES.contains(id));
+    }
+
+    private static class SnapshotSchema {
+        static final EvaluationMetricCatalog CATALOG = new EvaluationMetricCatalog();
+    }
+
+    static void checkMetrics(String version, Map<String, EvaluationMetricValue> metrics) {
+        if (!supported(version)) return; // 未知版本只保留原始记录，不解释其指标契约。
+        int expected = 0;
+        for (var id : EvaluationMetricId.values()) {
+            if (LEGACY_VERSION.equals(version) && id == CARGO_TERMINAL_DELIVERED_TONNES) continue;
+            expected++;
+            var value = metrics.get(id.getMetricId());
+            if (value == null || value.category() != id.getCategory()
+                    || !SnapshotSchema.CATALOG.require(id).unit().equals(value.unit())) {
+                throw new IllegalArgumentException("Missing or incompatible metric " + id + " for " + version);
+            }
+        }
+        if (metrics.size() != expected) throw new IllegalArgumentException("Unexpected metric for " + version);
+    }
 
     private static final String EVERY_TICK = "每个 simulation tick 的业务推进完成后更新";
     private static final String ZERO_DENOMINATOR = "分母大于 0；否则返回 NOT_AVAILABLE";
@@ -216,6 +249,10 @@ public final class EvaluationMetricCatalog {
                 ready(CARGO_IN_TRANSIT_TONNES, "运输中货物吨位", "t", TICK_END_INSTANT,
                         "Σ weightTonnes where status in (LOADED, IN_TRANSIT)", "已经装车且尚未交付的货物吨位",
                         "不适用", DIRECT_VALUE, "ShipmentItem.weightTonnes", "ShipmentItem.status"),
+                ready(CARGO_TERMINAL_DELIVERED_TONNES, "末端运输吨位", "t", CURRENT_RUN_CUMULATIVE,
+                        "Σ weightTonnes where status=DELIVERED and target node role=SINK",
+                        "加工链末端已交付子项吨位", "不适用", "存在生产运输需求且物料流关联有效",
+                        "ShipmentItem.weightTonnes", "ShipmentItem.status", "ProcessingExecutionFlow.toExecution.planNode.nodeRole"),
                 ready(CARGO_DELIVERED_TONNES, "已完成运输吨位", "t", CURRENT_RUN_CUMULATIVE,
                         "Σ weightTonnes where status=DELIVERED", "已交付货物吨位", "不适用",
                         DIRECT_VALUE, "ShipmentItem.weightTonnes", "ShipmentItem.status"),

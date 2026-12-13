@@ -40,6 +40,7 @@
   </main>
 </template>
 <script setup lang="ts">
+import { supportedContract } from '../utils/evaluationObjectives'
 import { computed, ref, shallowRef, watch, onMounted, onBeforeUnmount } from 'vue'
 import { useRoute } from 'vue-router'
 import { sandboxApi, SandboxApiError } from '../api/sandbox'
@@ -151,7 +152,7 @@ async function download(format:'json'|'csv') {
 }
 function clearDownload() { downloadUrl.value=''; downloadName.value='' }
 function metricName(id:string) { return trend.value.find(s=>s.metrics[id])?.metrics[id]?.displayName || id }
-function serviceLabel(s:EvaluationSnapshot) { const m=s.metrics.waitingServiceCompliant; return !m ? '未记录' : m.status!=='AVAILABLE' || m.value===null ? m.status : s.contractVersion!=='1.9' ? `${m.value} ${m.unit} (${m.status})` : m.value>=.5?'满足':'不满足' }
+function serviceLabel(s:EvaluationSnapshot) { const m=s.metrics.waitingServiceCompliant; return !m ? '未记录' : m.status!=='AVAILABLE' || m.value===null ? m.status : !supportedContract(s.contractVersion) ? `${m.value} ${m.unit} (${m.status})` : m.value>=.5?'满足':'不满足' }
 function serviceClass(s:EvaluationSnapshot) { return serviceLabel(s)==='满足'?'satisfied':serviceLabel(s)==='不满足'?'violated':'unavailable' }
 function reset() {
   clearDownload()

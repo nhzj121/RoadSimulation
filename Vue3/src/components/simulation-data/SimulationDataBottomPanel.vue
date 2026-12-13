@@ -2,21 +2,21 @@
   <section class="data-bottom-shell" :class="{ 'data-bottom-shell--collapsed': collapsed, 'data-bottom-shell--compact': compact }" aria-labelledby="simulation-data-bottom-title">
     <header class="data-bottom-shell__header">
       <div>
-        <h3 id="simulation-data-bottom-title">四个优化目标</h3>
+        <h3 id="simulation-data-bottom-title">全局优化指标</h3>
         <p v-show="!collapsed">后端评价 · 原值未归一化<span v-if="snapshot"> · Loop {{ snapshot.loopIndex }} · {{ formatTime(snapshot.simTime) }} · {{ snapshotStatusText }}</span></p>
       </div>
       <small class="data-bottom-shell__health" :title="healthDetail">{{ sourceHealthText(state.health.evaluation) }}</small>
     </header>
-    <div v-if="collapsed" class="data-bottom-shell__summary" aria-label="四目标摘要">
+    <div v-if="collapsed" class="data-bottom-shell__summary" aria-label="六项指标摘要">
       <span v-if="!objectives.length">等待评价快照</span>
-      <span v-for="objective in objectives" :key="objective.metricId" :title="`${objective.label}：${objective.valueText}；${objective.reason || objective.statusText}`">目标{{ objective.index }}：{{ objective.valueText }}</span>
+      <span v-for="objective in objectives" :key="objective.metricId" :title="`${objective.label}：${objective.valueText}；${objective.reason || objective.statusText}`">{{ objective.label }} {{ objective.valueText }}</span>
     </div>
     <div v-show="!collapsed" class="data-bottom-shell__main">
       <p v-if="feedState?.networkError" class="data-bottom-shell__warning" role="alert">{{ feedState.networkError }}<span v-if="snapshot">；显示最近成功评价快照。</span></p>
-      <div v-if="!snapshot" class="data-bottom-shell__empty" role="status">{{ feedState?.initialLoading ? '正在读取评价快照。' : '等待首个评价快照，四目标不以 0 代替缺失值。' }}</div>
+      <div v-if="!snapshot" class="data-bottom-shell__empty" role="status">{{ feedState?.initialLoading ? '正在读取评价快照。' : '等待首个评价快照，六项指标不以 0 代替缺失值。' }}</div>
       <div v-else class="data-bottom-shell__objectives">
         <article v-for="objective in objectives" :key="objective.metricId" class="data-bottom-shell__objective" :title="objective.reason || objective.statusText">
-          <div><span>目标 {{ objective.index }} · 越低越好</span><small>{{ objective.statusText }}</small></div>
+          <div><span>目标 {{ objective.index }} · {{ objective.direction }}</span><small>{{ objective.statusText }}</small></div>
           <strong>{{ objective.valueText }}</strong><h4>{{ objective.label }}</h4>
           <SimulationPresentationChart :option="sparkline(objective.metricId, objective.index)" :visible="visible && !collapsed" :height="30" :label="`${objective.label}最近快照趋势`" empty-text="暂无可用趋势点" />
         </article>
@@ -73,7 +73,7 @@ const snapshot = computed(() => props.feedState?.snapshot || null);
 const snapshotStatusText = computed(() => ({ COMPLETE: '完整', PARTIAL: '部分完成', FAILED: '失败' }[snapshot.value?.snapshotStatus || 'COMPLETE']));
 const overview = computed(() => snapshot.value ? buildSimulationDataRightViewModel(snapshot.value) : null);
 const objectives = computed(() => overview.value?.objectives || []);
-const colors = ['#168baf', '#337ecc', '#c68a2e', '#278577'];
+const colors = ['#168baf', '#337ecc', '#c68a2e', '#278577', '#7657bd', '#147e86'];
 const sparkline = (id: string, index: number) => snapshot.value ? objectiveSparkline(snapshot.value, props.trendSnapshots, id, colors[index - 1]) : null;
 const healthDetail = computed(() => sources.map(source => `${source.label}：${sourceHealthText(props.state.health[source.key])}；最近成功接收（页面时间）：${formatTime(props.state.health[source.key].lastSuccessAt)}`).join('。'));
 const filter = ref<RecordFilter>('all');
@@ -101,7 +101,7 @@ function formatTime(value: string | null): string {
 .data-bottom-shell { height: 100%; min-height: 0; display: flex; flex-direction: column; padding: 12px 16px; box-sizing: border-box; border-top: 1px solid #dcdfe6; color: #303133; background: #fff; overflow: hidden; }
 .data-bottom-shell:not(.data-bottom-shell--collapsed) { overflow-y: auto; padding: 8px 12px; }
 .data-bottom-shell__main { margin-top: 8px; }
-.data-bottom-shell__objectives { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+.data-bottom-shell__objectives { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(158px, 100%), 1fr)); gap: 10px; }
 .data-bottom-shell__objective { min-width: 0; padding: 8px 10px 3px; border: 1px solid #dfe7f1; border-top: 3px solid #337ecc; border-radius: 8px; background: #f8fbfe; }
 .data-bottom-shell__objective > div { display: flex; justify-content: space-between; gap: 5px; color: #8290a1; font-size: 10px; line-height: 14px; }
 .data-bottom-shell__objective strong { display: block; margin-top: 4px; font-size: 24px; line-height: 28px; font-variant-numeric: tabular-nums; color: #24394f; overflow-wrap: anywhere; }
@@ -145,8 +145,8 @@ function formatTime(value: string | null): string {
 .data-bottom-shell__time { display: flex; gap: 10px; flex-wrap: wrap; color: #7b8797; font-size: 10px; }
 .data-bottom-shell--collapsed { flex-direction: row; align-items: center; gap: 12px; padding: 6px 12px; }
 .data-bottom-shell--collapsed h3 { font-size: 12px; }
-.data-bottom-shell__summary { min-width: 0; flex: 1; display: flex; gap: 12px; font-size: 10px; color: #718096; }
-.data-bottom-shell__summary span { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.data-bottom-shell__summary { min-width: 0; flex: 1; overflow-x: auto; display: flex; gap: 12px; font-size: 10px; color: #718096; }
+.data-bottom-shell__summary span { flex: 0 0 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .data-bottom-shell--compact .data-bottom-shell__source small[title] { -webkit-line-clamp: 1; }
-@media (max-width: 450px) { .data-bottom-shell__sources { grid-template-columns: 1fr; } .data-bottom-shell__summary { flex-direction: column; gap: 0; } }
+@media (max-width: 450px) { .data-bottom-shell__sources { grid-template-columns: 1fr; } .data-bottom-shell__summary { gap: 8px; } }
 </style>

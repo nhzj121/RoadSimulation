@@ -90,8 +90,8 @@
           <div class="evaluation-section-heading">
             <div>
               <span class="evaluation-section-kicker">GLOBAL OBJECTIVES</span>
-              <h3>四个全局优化目标</h3>
-              <p>全部数值直接来自后端同轮快照，四项均为越低越优。</p>
+              <h3>全局优化指标</h3>
+              <p>各项取自同轮评价快照。末端运输吨位已包含在累计运输吨位中。</p>
             </div>
           </div>
           <div class="evaluation-objective-grid">
@@ -104,14 +104,14 @@
               <div class="evaluation-objective-head">
                 <span>优化目标 {{ index + 1 }}</span>
                 <small :class="metricStatusClass(metricById(metricId))">
-                  {{ metricStatusText(metricById(metricId)) }}
+                  {{ objectiveStatus(metricById(metricId)) }}
                 </small>
               </div>
-              <strong>{{ formatMetric(metricById(metricId)) }}</strong>
-              <p>{{ metricById(metricId)?.displayName || metricId }}</p>
+              <strong>{{ objectiveText(metricById(metricId), snapshot?.contractVersion) }}</strong>
+              <p :title="objective(metricId)?.hint">{{ objectiveName(metricId) }}</p>
               <div class="evaluation-objective-foot">
                 <span>评价方向</span>
-                <strong>越低越优</strong>
+                <strong>{{ direction(metricId) }}</strong>
               </div>
             </article>
           </div>
@@ -209,7 +209,7 @@
                     class="evaluation-metric-row"
                     :class="metricRowClass(metricById(metricId))"
                   >
-                    <span class="evaluation-metric-name" data-label="指标">{{ metricById(metricId)?.displayName || metricId }}</span>
+                    <span class="evaluation-metric-name" data-label="指标">{{ objectiveName(metricId, metricById(metricId)?.displayName) }}</span>
                     <strong class="evaluation-metric-value" data-label="当前值">{{ formatMetricValueOnly(metricById(metricId)) }}</strong>
                     <span class="evaluation-metric-unit" data-label="单位">{{ metricUnitText(metricById(metricId)) }}</span>
                     <div class="evaluation-metric-state" data-label="状态/说明">
@@ -217,7 +217,7 @@
                         class="evaluation-metric-status-pill"
                         :class="metricStatusClass(metricById(metricId))"
                       >
-                        {{ metricStatusText(metricById(metricId)) }}
+                        {{ objective(metricId) ? objectiveStatus(metricById(metricId)) : metricStatusText(metricById(metricId)) }}
                       </span>
                       <details
                         v-if="hasLongMetricReason(metricById(metricId))"
@@ -241,7 +241,7 @@
           <div class="evaluation-section-heading">
             <div>
               <h3>完整契约覆盖概览</h3>
-              <p>汇总全部 70 项后端指标状态；缺失和不支持项不会被前端补成 0。</p>
+              <p>按本轮快照汇总各类指标状态，保留缺失或不适用的原因。</p>
             </div>
           </div>
           <details class="evaluation-contract-details">
@@ -302,7 +302,7 @@
               <span>趋势指标</span>
               <select v-model="selectedTrendMetricId" @change="loadSelectedTrend">
                 <option v-for="metric in historyMetricOptions" :key="metric.metricId" :value="metric.metricId">
-                  {{ metric.displayName }}（{{ metric.metricId }}）
+                  {{ objectiveName(metric.metricId, metric.displayName) }}（{{ metric.metricId }}）
                 </option>
               </select>
             </label>
@@ -400,7 +400,7 @@
             <div class="evaluation-comparison-analysis-head">
               <div>
                 <h4>单指标最终快照对比</h4>
-                <p>仅比较同一契约版本下两次运行的最终revision。</p>
+                <p>比较两次运行的最终快照。旧版未记录末端吨位，新旧版本仅比较口径一致的五项指标。</p>
               </div>
               <label>
                 <span>对比指标</span>
@@ -410,7 +410,7 @@
                     :key="`comparison-chart-${metric.metricId}`"
                     :value="metric.metricId"
                   >
-                    {{ metric.displayName }}（{{ metric.metricId }}）
+                    {{ objectiveName(metric.metricId, metric.displayName) }}（{{ metric.metricId }}）
                   </option>
                 </select>
               </label>
@@ -423,14 +423,16 @@
 
           <div v-if="comparison" class="evaluation-comparison-table">
             <div class="evaluation-comparison-row evaluation-comparison-row--head">
-              <span>指标</span><span>左侧最终值</span><span>右侧最终值</span><span>差值（右−左）</span><span>相对变化</span>
+              <span>指标</span><span>A · 左侧最终值</span><span>B · 右侧最终值</span><span>差值（B−A）</span><span>相对变化</span>
             </div>
             <div v-for="metric in displayedComparisonMetrics" :key="metric.metricId" class="evaluation-comparison-row">
-              <span>{{ metric.displayName }}</span>
-              <span>{{ formatComparisonMetric(metric.leftValue, metric.leftStatus, metric.leftUnit ?? metric.unit) }}</span>
-              <span>{{ formatComparisonMetric(metric.rightValue, metric.rightStatus, metric.rightUnit ?? metric.unit) }}</span>
-              <span :title="metric.incompatibilityReason">{{ metric.incompatibilityReason ? '不可比较' : formatComparisonDelta(metric.rightMinusLeft, metric.unit) }}</span>
-              <span>{{ formatComparisonRelative(metric.relativeChangeRatio) }}</span>
+              <span>{{ objectiveName(metric.metricId, metric.displayName) }}</span>
+              <span>{{ comparisonCell(metric, 'left') }}</span>
+              <span>{{ comparisonCell(metric, 'right') }}</span>
+              <span :title="metric.incompatibilityReason">{{ metric.incompatibilityReason ? '不可比较' : objective(metric.metricId) ? objectiveDelta(metric.metricId, metric.rightMinusLeft) : formatComparisonDelta(metric.rightMinusLeft, metric.unit) }}
+                <b v-if="!metric.incompatibilityReason" :data-change="changeLabel(metric.metricId, metric.rightMinusLeft)">{{ changeLabel(metric.metricId, metric.rightMinusLeft) }}</b>
+              </span>
+              <span>{{ metric.relativeChangeRatio == null ? '—' : signed(metric.relativeChangeRatio * 100, 2) + '%' }}</span>
             </div>
           </div>
         </template>
@@ -440,6 +442,7 @@
 </template>
 
 <script setup lang="ts">
+import { objective, objectiveIds as objectiveMetricIds, objectiveName, direction, objectiveText, objectiveStatus, changeLabel, objectiveDelta, canCompare, signed } from '../utils/evaluationObjectives'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { ElButton } from 'element-plus';
 import EvaluationDomainMetrics from './EvaluationDomainMetrics.vue';
@@ -462,6 +465,7 @@ import { shouldAcceptEvaluationSnapshot } from '../utils/evaluationSnapshotPolic
 import { evaluationWarningsForDisplay } from '../utils/temporaryDisplaySettings';
 import type { WorkspaceEvaluationRun, WorkspaceEvaluationSource } from '../sandbox/workspaceEvaluation';
 import type {
+  EvaluationMetricComparison,
   EvaluationMetricValue,
   EvaluationMetricValueStatus,
   EvaluationRunComparison,
@@ -531,14 +535,6 @@ let comparisonRequest: AbortController | undefined;
 const FRONTEND_HIDDEN_METRIC_IDS = new Set(['taskUnassignedCount']);
 
 /** Phase 9C：按后端契约顺序展示指标；明确排除的指标不进入可视化区域。 */
-const globalMetricIds = Object.freeze([
-  'emptyMileageRatio',
-  'capacityWasteRatio',
-  'unmetDemandRatio',
-  'carbonIntensity',
-  'waitingServiceCompliant'
-]);
-const objectiveMetricIds = Object.freeze(globalMetricIds.filter(metricId => metricId !== 'waitingServiceCompliant'));
 const activeMetricGroupKey = ref('vehicle');
 
 const coreMetricGroups = Object.freeze([
@@ -573,13 +569,14 @@ const coreMetricGroups = Object.freeze([
   {
     key: 'cargo',
     title: '货物履约',
-    description: '当前运行内需求、在途、交付与实际吨公里。',
+    description: '末端运输吨位是累计运输吨位的一部分，仅统计送达加工链最终接收节点的货物。',
     metricIds: [
       'cargoRequiredTonnes',
       'cargoUnassignedTonnes',
       'cargoAssignedNotLoadedTonnes',
       'cargoInTransitTonnes',
       'cargoDeliveredTonnes',
+      'terminalDeliveredTonnes',
       'cargoDeliveryAchievementRatio',
       'cargoUnmetTonnes',
       // Phase 9A-3：货物等待三项直接展示后端账本结果，前端不计算 P95。
@@ -753,10 +750,22 @@ const historyMetricOptions = computed(() => {
 });
 
 /** 历史运行对比同样应用前端排除项，避免已隐藏指标通过对比表再次出现。 */
-const displayedComparisonMetrics = computed(() =>
-  (comparison.value?.metrics || [])
-    .filter(metric => !FRONTEND_HIDDEN_METRIC_IDS.has(metric.metricId))
-);
+const displayedComparisonMetrics = computed(() => {
+  const c = comparison.value;
+  if (!c) return [];
+  const rows = c.metrics.filter(m => !FRONTEND_HIDDEN_METRIC_IDS.has(m.metricId)).map(m => {
+    const incompatible = !canCompare(c.leftFinalSnapshot.contractVersion, c.rightFinalSnapshot.contractVersion, m.metricId)
+      || (m.rightMinusLeft == null && m.leftStatus === 'AVAILABLE' && m.rightStatus === 'AVAILABLE' && m.unit !== 'boolean');
+    return incompatible ? { ...m, incompatibilityReason: m.incompatibilityReason || '评价口径不兼容' } : m;
+  });
+  if (!rows.some(m => m.metricId === 'terminalDeliveredTonnes')) {
+    rows.push({ metricId: 'terminalDeliveredTonnes', displayName: '末端运输吨位', unit: 't', category: 'CARGO',
+      leftStatus: 'NOT_AVAILABLE', rightStatus: 'NOT_AVAILABLE', leftValue: null, rightValue: null,
+      rightMinusLeft: null, relativeChangeRatio: null, incompatibilityReason: '未记录' });
+  }
+  const order = (id: string) => objective(id) ? objectiveMetricIds.indexOf(id) : objectiveMetricIds.length;
+  return rows.sort((a, b) => order(a.metricId) - order(b.metricId));
+});
 
 /** Phase 9C：页面限制展示最近 50 行，下载仍包含全部历史。 */
 const displayedHistorySnapshots = computed(() =>
@@ -772,7 +781,7 @@ const selectedTrendMetricDefinition = computed(() =>
 );
 
 const selectedTrendMetricDisplayName = computed(() =>
-  selectedTrendMetricDefinition.value?.displayName || selectedTrendMetricId.value || '指标趋势'
+  objectiveName(selectedTrendMetricId.value, selectedTrendMetricDefinition.value?.displayName || selectedTrendMetricId.value || '指标趋势')
 );
 
 const latestTrendMetricText = computed(() => {
@@ -964,6 +973,7 @@ function metricById(metricId: string): EvaluationMetricValue | null {
 }
 
 function formatMetric(metric: EvaluationMetricValue | null): string {
+  if (metric && objective(metric.metricId)) return objectiveText(metric);
   if (!metric || metric.status !== 'AVAILABLE' || metric.value === null) {
     return '--';
   }
@@ -979,6 +989,7 @@ function formatMetric(metric: EvaluationMetricValue | null): string {
 
 function formatMetricValueOnly(metric: EvaluationMetricValue | null): string {
   if (!metric || metric.status !== 'AVAILABLE' || metric.value === null) return '--';
+  if (objective(metric.metricId) && metric.unit === 't') return metric.value.toFixed(2);
   if (metric.unit === 'ratio') return formatPlainNumber(metric.value * 100, 2);
   if (metric.unit === 'boolean') return metric.value >= 0.5 ? '满足' : '不满足';
   const digits = ['vehicle', 'task', 'road', 'event'].includes(metric.unit) ? 0 : 2;
@@ -1004,6 +1015,14 @@ function formatPlainNumber(value: number, maximumFractionDigits: number): string
 }
 
 /** Phase 9C：历史和对比沿用实时指标格式，但必须尊重各自持久化状态。 */
+function comparisonCell(metric: EvaluationMetricComparison, side: 'left' | 'right') {
+  const snapshot = side === 'left' ? comparison.value?.leftFinalSnapshot : comparison.value?.rightFinalSnapshot;
+  if (objective(metric.metricId)) return objectiveText(snapshot?.metrics[metric.metricId], snapshot?.contractVersion);
+  return side === 'left'
+    ? formatComparisonMetric(metric.leftValue, metric.leftStatus, metric.leftUnit ?? metric.unit)
+    : formatComparisonMetric(metric.rightValue, metric.rightStatus, metric.rightUnit ?? metric.unit);
+}
+
 function formatComparisonMetric(
   value: number | null,
   status: EvaluationMetricValueStatus,
@@ -1021,12 +1040,6 @@ function formatComparisonDelta(delta: number | null, unit: string): string {
   const prefix = delta > 0 ? '+' : '';
   if (unit === 'ratio') return `${prefix}${formatPlainNumber(delta * 100, 2)} 个百分点`;
   return `${prefix}${formatPlainNumber(delta, 2)} ${unit}`;
-}
-
-function formatComparisonRelative(relativeChangeRatio: number | null): string {
-  if (relativeChangeRatio === null || !Number.isFinite(relativeChangeRatio)) return '--';
-  const prefix = relativeChangeRatio > 0 ? '+' : '';
-  return `${prefix}${formatPlainNumber(relativeChangeRatio * 100, 2)}%`;
 }
 
 function metricStatusLabel(status: EvaluationMetricValueStatus): string {
@@ -1402,7 +1415,10 @@ function readErrorMessage(error: unknown): string {
   margin-top: 16px;
 }
 
-.evaluation-objective-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+[data-change] { display: block; color: #52677e; }
+[data-change="改善"] { color: #16754b; }
+[data-change="恶化"] { color: #b63737; }
+.evaluation-objective-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 
 .evaluation-section-kicker {
   display: block;
@@ -1463,6 +1479,7 @@ function readErrorMessage(error: unknown): string {
 .evaluation-objective-card > strong {
   margin: 16px 0 3px;
   color: #194d7e;
+  overflow-wrap: anywhere;
   font-size: clamp(24px, 2.2vw, 32px);
   font-variant-numeric: tabular-nums;
 }

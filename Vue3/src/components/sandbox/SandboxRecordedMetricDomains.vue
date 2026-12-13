@@ -29,6 +29,7 @@
   <details v-if="supplementary.length" class="recorded-domain-details"><summary>其他原始记录（{{ supplementary.reduce((sum,group)=>sum+group.metrics.length,0) }} 项，含未单列指标）</summary><template v-for="group in supplementary" :key="group.category"><slot name="details" :group="group" /></template></details>
 </template>
 <script setup lang="ts">
+import { supportedContract } from '../../utils/evaluationObjectives'
 import { computed, ref } from 'vue'
 import type { EvaluationSnapshot } from '../../types/evaluation'
 import type { RecordedMetricGroup } from '../../sandbox/recordedMetricDomains'
@@ -45,7 +46,7 @@ const selectedCategory = ref('VEHICLE')
 const domains = computed(() => recordedMetricDomains(props.groups))
 const supplementary = computed(() => supplementaryRecordedGroups(props.groups))
 const activeGroup = computed(() => domains.value.find(group => group.category === selectedCategory.value) || domains.value[0])
-const unknownContract = computed(() => props.snapshot.contractVersion !== '1.9')
+const unknownContract = computed(() => !supportedContract(props.snapshot.contractVersion))
 const compatibilityMessage = computed(() => recordedDomainCompatibility(props.snapshot, activeGroup.value.category))
 </script>
 <style scoped>

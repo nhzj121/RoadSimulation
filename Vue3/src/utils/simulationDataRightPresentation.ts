@@ -1,3 +1,4 @@
+import { objectives as OBJECTIVE_DEFINITIONS, direction, objectiveText, objectiveStatus } from './evaluationObjectives'
 import type {
   EvaluationMetricValueStatus,
   EvaluationSnapshot
@@ -15,6 +16,7 @@ import {
 export interface SimulationObjectiveDisplay {
   metricId: string;
   index: number;
+  direction: string;
   label: string;
   valueText: string;
   status: EvaluationMetricValueStatus | 'MISSING';
@@ -40,14 +42,6 @@ export interface SimulationDataRightViewModel {
   errorCodes: string[];
 }
 
-const OBJECTIVE_DEFINITIONS = Object.freeze([
-  { metricId: 'emptyMileageRatio', fallbackLabel: '全局车辆空载里程率' },
-  { metricId: 'capacityWasteRatio', fallbackLabel: '全局里程加权运力浪费率' },
-  { metricId: 'unmetDemandRatio', fallbackLabel: '全局运输需求未达成率' },
-  { metricId: 'carbonIntensity', fallbackLabel: '全局单位有效吨公里碳排放' }
-]);
-
-/** Phase 4：只组合既有评价指标，不对四目标归一化或生成前端评分。 */
 export function buildSimulationDataRightViewModel(
   snapshot: EvaluationSnapshot
 ): SimulationDataRightViewModel {
@@ -58,10 +52,11 @@ export function buildSimulationDataRightViewModel(
     return {
       metricId: definition.metricId,
       index: index + 1,
-      label: metric?.displayName || definition.fallbackLabel,
-      valueText: formatEvaluationMetric(metric),
+      label: definition.label,
+      direction: direction(definition.metricId),
+      valueText: objectiveText(metric, snapshot.contractVersion),
       status,
-      statusText: metricStatusLabel(status),
+      statusText: objectiveStatus(metric),
       reason: metric?.reason || null
     };
   });

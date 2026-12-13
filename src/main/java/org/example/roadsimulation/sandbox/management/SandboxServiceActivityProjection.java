@@ -1,5 +1,7 @@
 package org.example.roadsimulation.sandbox.management;
 
+import org.example.roadsimulation.evaluation.EvaluationMetricCatalog;
+
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -16,7 +18,7 @@ public final class SandboxServiceActivityProjection {
         ObjectNode result = json.createObjectNode();
         result.put("source", "RECORDED_NODE_SERVICE_EPISODES");
         result.put("boundaryPolicy", includeInitialBoundary ? "INITIAL_START_INCLUSIVE_END_INCLUSIVE" : "START_EXCLUSIVE_END_INCLUSIVE");
-        if (!"1.9".equals(evaluation.path("contractVersion").asText()))
+        if (!EvaluationMetricCatalog.supported(evaluation.path("contractVersion").asText()))
             return unavailable(result, "NOT_SUPPORTED", "历史评价契约未知，不能确认装卸观察账本口径");
         if (!database.path("node_service_episode").isArray())
             return unavailable(result, "NOT_AVAILABLE", "该历史轮次未记录装卸服务账本");

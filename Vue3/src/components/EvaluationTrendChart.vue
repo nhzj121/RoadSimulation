@@ -12,6 +12,7 @@
 </template>
 
 <script setup lang="ts">
+import { chartNumber, objective } from '../utils/evaluationObjectives'
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import type { EvaluationTrend } from '../types/evaluation';
 import {
@@ -73,7 +74,7 @@ async function renderChart(): Promise<void> {
         if (!point) return '';
         const valueText = point.chartValue === null
           ? metricStatusLabel(point.metricStatus)
-          : `${formatEvaluationNumber(point.chartValue, 2)}${current.axisUnit ? ` ${current.axisUnit}` : ''}`;
+          : `${objective(current.metricId) ? chartNumber(current.metricId, point.chartValue) : formatEvaluationNumber(point.chartValue, 2)}${current.axisUnit ? ` ${current.axisUnit}` : ''}`;
         const reason = point.reason ? `<br/>说明：${escapeHtml(point.reason)}` : '';
         return [
           `<strong>${escapeHtml(current.displayName)}</strong>`,
