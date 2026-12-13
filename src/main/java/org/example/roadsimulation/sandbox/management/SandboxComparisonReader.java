@@ -1,5 +1,7 @@
 package org.example.roadsimulation.sandbox.management;
 
+import org.example.roadsimulation.evaluation.EvaluationMetricCatalog;
+
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.*;
 import org.example.roadsimulation.sandbox.workspace.SandboxWorkspaceException;
@@ -98,8 +100,9 @@ public final class SandboxComparisonReader {
         return result;
     }
     static String incompatibility(JsonNode a, JsonNode b, String id) {
-        if (!a.path("contractVersion").equals(b.path("contractVersion"))) return "CONTRACT_MISMATCH";
-        if (!"1.9".equals(a.path("contractVersion").asText())) return "UNSUPPORTED_CONTRACT";
+        String av = a.path("contractVersion").asText(), bv = b.path("contractVersion").asText();
+        if (!EvaluationMetricCatalog.comparable(av, bv, id))
+            return av.equals(bv) ? "UNSUPPORTED_CONTRACT" : "CONTRACT_MISMATCH";
         JsonNode x = a.path("metrics").get(id), y = b.path("metrics").get(id);
         if (x == null || y == null) return "METRIC_MISSING";
         if (!x.path("unit").equals(y.path("unit")) || !x.path("category").equals(y.path("category"))) return "METRIC_SEMANTICS_MISMATCH";

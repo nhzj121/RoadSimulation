@@ -32,6 +32,7 @@ public class EvaluationSnapshotHistoryService {
             "capacityWasteRatio",
             "unmetDemandRatio",
             "carbonIntensity",
+            "cargoDeliveredTonnes", "terminalDeliveredTonnes",
             "waitingServiceCompliant"
     );
 
@@ -95,7 +96,7 @@ public class EvaluationSnapshotHistoryService {
                 .map(this::decode)
                 .map(snapshot -> {
                     LinkedHashMap<String, EvaluationMetricValue> selected = new LinkedHashMap<>();
-                    metricIds.forEach(id -> selected.put(id, snapshot.metrics().get(id)));
+                    metricIds.stream().filter(snapshot.metrics()::containsKey).forEach(id -> selected.put(id, snapshot.metrics().get(id)));
                     return new EvaluationHistoryView.TrendPoint(
                             snapshot.loopIndex(),
                             snapshot.snapshotRevision(),
@@ -120,15 +121,15 @@ public class EvaluationSnapshotHistoryService {
         EvaluationSnapshot right = decode(rightRecords.get(rightRecords.size() - 1));
 
         // Phase 9C：不同契约版本可能具有不同指标公式或单位，禁止把跨口径差值伪装成可比结果。
-        if (!left.contractVersion().equals(right.contractVersion())) {
+        if (!EvaluationMetricCatalog.supported(left.contractVersion()) || !EvaluationMetricCatalog.supported(right.contractVersion())) {
             throw new IllegalArgumentException(
                     "comparison requires the same evaluation contract version: left="
                             + left.contractVersion() + ", right=" + right.contractVersion());
         }
 
         List<EvaluationHistoryView.MetricComparison> comparisons = Arrays.stream(EvaluationMetricId.values())
-                .map(id -> compareMetric(id, left.metrics().get(id.getMetricId()),
-                        right.metrics().get(id.getMetricId())))
+                .filter(id -> left.metrics().containsKey(id.getMetricId()) || right.metrics().containsKey(id.getMetricId()))
+                .map(id -> compareMetric(id, left, right))
                 .toList();
         return new EvaluationHistoryView.RunComparison(
                 summarize(leftRecords),
@@ -178,6 +179,7 @@ public class EvaluationSnapshotHistoryService {
             appendCsvCell(csv, String.join("|", snapshot.errorCodes()));
             for (EvaluationMetricId id : EvaluationMetricId.values()) {
                 EvaluationMetricValue metric = snapshot.metrics().get(id.getMetricId());
+                if (metric == null) { appendCsvCell(csv, ""); appendCsvCell(csv, ""); continue; }
                 appendCsvCell(csv, metric.status() == EvaluationMetricValueStatus.AVAILABLE
                         ? metric.value() : "");
                 appendCsvCell(csv, metric.status().name());
@@ -259,15 +261,16 @@ public class EvaluationSnapshotHistoryService {
 
     private EvaluationHistoryView.MetricComparison compareMetric(
             EvaluationMetricId id,
-            EvaluationMetricValue left,
-            EvaluationMetricValue right
+            EvaluationSnapshot a, EvaluationSnapshot b
     ) {
-        if (left == null || right == null) {
-            throw new IllegalStateException("comparison snapshot is missing metric " + id.getMetricId());
-        }
+        var left = a.metrics().get(id.getMetricId());
+        var right = b.metrics().get(id.getMetricId());
+        var definition = left != null ? left : right;
         Double delta = null;
         Double relative = null;
-        if (left.status() == EvaluationMetricValueStatus.AVAILABLE
+        if (EvaluationMetricCatalog.comparable(a.contractVersion(), b.contractVersion(), id.getMetricId())
+                && (id != EvaluationMetricId.GLOBAL_CARBON_INTENSITY || a.energyEmissionModel().equals(b.energyEmissionModel()))
+                && left != null && right != null && left.status() == EvaluationMetricValueStatus.AVAILABLE
                 && right.status() == EvaluationMetricValueStatus.AVAILABLE) {
             delta = right.value() - left.value();
             if (left.value() != 0.0) {
@@ -275,8 +278,10 @@ public class EvaluationSnapshotHistoryService {
             }
         }
         return new EvaluationHistoryView.MetricComparison(
-                id.getMetricId(), left.displayName(), left.category(), left.unit(),
-                left.status(), left.value(), right.status(), right.value(), delta, relative);
+                id.getMetricId(), definition.displayName(), definition.category(), definition.unit(),
+                left == null ? EvaluationMetricValueStatus.NOT_AVAILABLE : left.status(), left == null ? null : left.value(),
+                right == null ? EvaluationMetricValueStatus.NOT_AVAILABLE : right.status(), right == null ? null : right.value(),
+                delta, relative);
     }
 
     private List<String> normalizeMetricIds(List<String> requestedMetricIds) {

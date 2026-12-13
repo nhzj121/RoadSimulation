@@ -1,3 +1,4 @@
+import { objectiveName } from './evaluationObjectives'
 import type {
   EvaluationMetricComparison,
   EvaluationMetricValue,
@@ -112,7 +113,7 @@ export function buildTrendChartViewModel(
 
   return {
     metricId,
-    displayName: firstMetric.displayName,
+    displayName: objectiveName(metricId, firstMetric.displayName),
     unit: firstMetric.unit,
     axisUnit: chartAxisUnit(firstMetric.unit),
     points,
@@ -153,11 +154,11 @@ export function buildComparisonChartViewModel(
 
   return {
     metric,
-    displayName: metric.displayName,
+    displayName: objectiveName(metricId, metric.displayName),
     unit: metric.unit,
     axisUnit: chartAxisUnit(metric.unit),
     items,
-    comparable: !metric.incompatibilityReason && items.every(item => item.chartValue !== null)
+    comparable: !metric.incompatibilityReason && (metric.unit === 'boolean' || metric.rightMinusLeft != null) && items.every(item => item.chartValue !== null)
   };
 }
 
@@ -167,7 +168,9 @@ export function formatComparisonMetricValue(
   unit: string
 ): string {
   if (status !== 'AVAILABLE' || value === null) return metricStatusLabel(status);
-  if (unit === 'ratio') return `${formatEvaluationNumber(value * 100, 2)}%`;
+  if (unit === 'kgCO2e/(t·km)') return value.toFixed(4) + ' kgCO₂e/(t·km)';
+  if (unit === 't') return value.toFixed(2) + ' t';
+  if (unit === 'ratio') return `${(value * 100).toFixed(2)}%`;
   if (unit === 'boolean') return value >= 0.5 ? '满足' : '不满足';
   const digits = ['vehicle', 'task', 'road', 'event', 'count'].includes(unit) ? 0 : 2;
   return `${formatEvaluationNumber(value, digits)} ${unit}`;

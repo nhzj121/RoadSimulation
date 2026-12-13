@@ -1,3 +1,4 @@
+import { objective, objectiveText, objectiveDelta, signed } from '../utils/evaluationObjectives'
 import { ref, shallowRef } from 'vue'
 import { sandboxApi } from '../api/sandbox'
 import type { SandboxComparison, SandboxMetricComparison } from '../types/sandbox-comparison'
@@ -6,21 +7,24 @@ import type { SandboxComparisonSide } from '../types/sandbox-comparison'
 import { formatRecordedMetric } from './results'
 
 export const comparisonColors = ['#2878ba', '#d67428']
-export const comparisonCategories: Record<string,string> = {GLOBAL_OBJECTIVE:'四个优化目标',SERVICE_CONSTRAINT:'服务约束',VEHICLE:'车辆',CARGO:'货物',TASK:'运输任务',ENVIRONMENT:'外部环境'}
+export const comparisonCategories: Record<string,string> = {GLOBAL_OBJECTIVE:'全局优化指标',SERVICE_CONSTRAINT:'服务约束',VEHICLE:'车辆',CARGO:'货物',TASK:'运输任务',ENVIRONMENT:'外部环境'}
 const reasons:Record<string,string>={COMPARISON_REQUIRES_COMPLETED:'请选择两次完整完成的执行',COMPARISON_TIME_MISMATCH:'双方开始时间、步长和总轮数必须一致',COMPARISON_NO_EVALUATION:'运行没有评价记录',INVALID_ARGUMENT:'请选择两次不同的执行',CONTRACT_MISMATCH:'评价契约不同',UNSUPPORTED_CONTRACT:'历史契约仅展示原始记录',METRIC_MISSING:'一侧未记录该指标',METRIC_SEMANTICS_MISMATCH:'单位或指标分类不同',MODEL_MISMATCH:'排放／能耗模型不同',THRESHOLD_MISMATCH:'相关评价阈值不同',VALUE_UNAVAILABLE:'一侧指标不可用',INVALID_VALUE:'指标数值无效',EXECUTION_RECORD_CORRUPT:'历史记录校验失败',INSPECTION_REQUIRED:'执行记录需要人工检查',SANDBOX_UNAVAILABLE:'暂时无法读取沙箱，请重试'}
 export const comparisonReason=(reason:string|null)=>reason ? reasons[reason] || reason : ''
 export function comparisonValue(value:EvaluationMetricValue|null,raw=false) {
   if(value?.unit==='boolean' && value.status==='AVAILABLE' && value.value!==0 && value.value!==1)return `${String(value.value)} boolean（无效状态值）`
+  if(value && !raw && objective(value.metricId)) return objectiveText(value)
   return value ? `${formatRecordedMetric(value,raw)}${value.status==='AVAILABLE'?'':`（${value.status}）`}` : '未记录'
 }
 const number=(value:number)=>new Intl.NumberFormat('zh-CN',{maximumFractionDigits:6}).format(value)
 export function comparisonDelta(metric:SandboxMetricComparison) {
-  if(metric.rightMinusLeft===null)return '—'
+  if(!metric.comparable || metric.rightMinusLeft===null)return '—'
+  if(objective(metric.metricId))return objectiveDelta(metric.metricId,metric.rightMinusLeft)
   const value=metric.rightMinusLeft*(metric.unit==='ratio'?100:1)
   return `${value>0?'+':''}${number(value)} ${metric.unit==='ratio'?'个百分点':metric.unit}`
 }
 export function comparisonRelative(metric:SandboxMetricComparison) {
   const value=metric.relativeChangeRatio
+  if(objective(metric.metricId))return !metric.comparable || value==null?'—':signed(value*100,2)+'%'
   return value===null?'—':`${value>0?'+':''}${number(value*100)}%`
 }
 export function validateComparison(value:SandboxComparison,left:string,right:string) {

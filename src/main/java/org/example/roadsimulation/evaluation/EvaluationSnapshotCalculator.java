@@ -4,6 +4,7 @@ import org.example.roadsimulation.core.SimulationTick;
 import org.example.roadsimulation.entity.Assignment;
 import org.example.roadsimulation.entity.AssignmentLeg;
 import org.example.roadsimulation.entity.ShipmentItem;
+import org.example.roadsimulation.entity.ProductionPlanNode.NodeRole;
 import org.example.roadsimulation.entity.Vehicle;
 import org.example.roadsimulation.repository.AssignmentLegRepository;
 import org.example.roadsimulation.repository.AssignmentRepository;
@@ -271,6 +272,7 @@ public class EvaluationSnapshotCalculator {
         VehicleFacts vehicleFacts = calculateVehicleFacts(metrics, vehicles, assignments, legs);
         LegFacts legFacts = calculateLegFacts(metrics, legs);
         calculateCargoFacts(metrics, shipmentItems, legFacts);
+        calculateTerminalDelivery(metrics, shipmentItems);
         calculateTaskFacts(metrics, assignments, legs, legFacts);
         calculateGlobalFacts(metrics, legFacts);
         // 场景只在评价侧读取，不向运输实体或路径服务回写结果。
@@ -1221,6 +1223,41 @@ public class EvaluationSnapshotCalculator {
         } catch(RuntimeException ex) { return false; }
     }
 
+    private void calculateTerminalDelivery(MetricAccumulator metrics, List<ShipmentItem> items) {
+        var id = CARGO_TERMINAL_DELIVERED_TONNES;
+        var destinations = shipmentItemRepository.findProductionDestinations();
+        if (destinations.isEmpty()) {
+            metrics.replace(id, EvaluationMetricValue.unavailable(catalog.require(id),
+                    EvaluationMetricValueStatus.NOT_APPLICABLE, "尚无加工链运输需求"));
+            return;
+        }
+        Map<Long, NodeRole> roles = new HashMap<>();
+        for (var row : destinations) {
+            if (row.getItemId() == null || roles.containsKey(row.getItemId())) {
+                metrics.invalid(id, "生产运输子项关联冲突");
+                return;
+            }
+            roles.put(row.getItemId(), row.getDestinationRole());
+        }
+        double delivered = 0;
+        for (var item : items) {
+            if (!roles.containsKey(item.getId())) continue;
+            var role = roles.remove(item.getId());
+            if (role == null || item.getWeight() == null) {
+                metrics.missing(id, "生产运输缺少目标节点或子项重量");
+                return;
+            }
+            if (item.getStatus() == null || !isNonNegativeFinite(item.getWeight())) {
+                metrics.invalid(id, "生产运输子项状态或重量非法");
+                return;
+            }
+            if (role == NodeRole.SINK && item.getStatus() == ShipmentItem.ShipmentItemStatus.DELIVERED)
+                delivered += item.getWeightTonnes();
+        }
+        if (!roles.isEmpty()) metrics.missing(id, "生产运输关联缺少对应子项");
+        else metrics.available(id, delivered);
+    }
+
     private void calculateCargoFacts(
             MetricAccumulator metrics,
             List<ShipmentItem> shipmentItems,
@@ -1239,7 +1276,8 @@ public class EvaluationSnapshotCalculator {
                 factsValid = false;
                 continue;
             }
-            Double weightValue = item.getWeightTonnes();
+            // weight 已以吨存储。先校验原值，避免规范化访问器在降级处理前抛异常。
+            Double weightValue = item.getWeight();
             if (weightValue == null) {
                 weightsAvailable = false;
                 continue;
@@ -1390,8 +1428,10 @@ public class EvaluationSnapshotCalculator {
                     if (load > 0.0 && distanceKm > 0.0) {
                         Vehicle vehicle = leg.getVehicle();
                         var actualSegments=executionRows(leg);
-                        Double capacity = actualSegments.isEmpty() ? (vehicle == null ? null : vehicle.getMaxLoadCapacityTonnes())
-                                : actualCapacity(leg,actualSegments);
+                        // 分支分别赋值，避免缺少额定载重时与 double 分支一起触发自动拆箱。
+                        Double capacity;
+                        if (actualSegments.isEmpty()) capacity = vehicle == null ? null : vehicle.getMaxLoadCapacityTonnes();
+                        else capacity = actualCapacity(leg, actualSegments);
                         if (capacity == null || !Double.isFinite(capacity) || capacity <= 0.0
                                 || load > capacity + 1.0e-9) {
                             loadFactsValid = false;

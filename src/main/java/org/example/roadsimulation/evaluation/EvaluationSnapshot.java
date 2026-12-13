@@ -55,9 +55,8 @@ public record EvaluationSnapshot(
         // Phase 6B：复制并冻结有序映射，确保同一 revision 被多次读取时不会发生内容漂移。
         LinkedHashMap<String, EvaluationMetricValue> copiedMetrics =
                 new LinkedHashMap<>(Objects.requireNonNull(metrics, "metrics are required"));
-        // Phase 9A-0：每个快照必须完整携带当前 70 项契约，缺项不能伪装成可供前端消费的快照。
-        if (copiedMetrics.size() != EvaluationMetricId.values().length
-                || copiedMetrics.entrySet().stream().anyMatch(entry -> entry.getValue() == null
+        EvaluationMetricCatalog.checkMetrics(contractVersion, copiedMetrics);
+        if (copiedMetrics.isEmpty() || copiedMetrics.entrySet().stream().anyMatch(entry -> entry.getValue() == null
                 || !entry.getKey().equals(entry.getValue().metricId()))) {
             throw new IllegalArgumentException("metrics must contain every contract item with matching keys");
         }

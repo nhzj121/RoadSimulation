@@ -39,6 +39,7 @@ public enum EvaluationMetricId {
     CARGO_UNASSIGNED_TONNES("cargoUnassignedTonnes", EvaluationMetricCategory.CARGO),
     CARGO_ASSIGNED_NOT_LOADED_TONNES("cargoAssignedNotLoadedTonnes", EvaluationMetricCategory.CARGO),
     CARGO_IN_TRANSIT_TONNES("cargoInTransitTonnes", EvaluationMetricCategory.CARGO),
+    CARGO_TERMINAL_DELIVERED_TONNES("terminalDeliveredTonnes", EvaluationMetricCategory.CARGO),
     CARGO_DELIVERED_TONNES("cargoDeliveredTonnes", EvaluationMetricCategory.CARGO),
     CARGO_DELIVERY_ACHIEVEMENT_RATIO("cargoDeliveryAchievementRatio", EvaluationMetricCategory.CARGO),
     CARGO_UNMET_TONNES("cargoUnmetTonnes", EvaluationMetricCategory.CARGO),

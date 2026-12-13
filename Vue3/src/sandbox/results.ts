@@ -1,6 +1,7 @@
+import { objective, objectiveText } from '../utils/evaluationObjectives'
 import type { EvaluationMetricValue, EvaluationSnapshot } from '../types/evaluation'
 import type { SandboxExecutionSummary } from '../types/sandbox'
-export const objectiveIds = ['emptyMileageRatio', 'capacityWasteRatio', 'unmetDemandRatio', 'carbonIntensity']
+export { objectiveIds } from '../utils/evaluationObjectives'
 export const closedExecution = (status: string) => ['COMPLETED', 'CANCELLED', 'FAILED'].includes(status)
 export const terminalExecution = (status: string) => closedExecution(status) || status === 'INTERRUPTED'
 export const resultLabel = (kind: string) => ({FULL_COMPLETION:'完整完成', CANCELLED_PREFIX:'取消 · 部分结果', FAILED_PREFIX:'失败 · 部分结果', INTERRUPTED_PREFIX:'异常中断 · 需要人工检查', IN_PROGRESS_PREFIX:'运行中 · 已记录前缀'}[kind] || kind)
@@ -9,6 +10,7 @@ export function verificationBinding(s: SandboxExecutionSummary): string { return
 export function formatRecordedMetric(metric: EvaluationMetricValue | null | undefined, raw = false): string {
   if (!metric || metric.status !== 'AVAILABLE' || metric.value === null || !Number.isFinite(metric.value)) return '--'
   if (raw) return `${metric.value} ${metric.unit}`
+  if (objective(metric.metricId)) return objectiveText(metric)
   if (metric.unit === 'boolean') return metric.value >= .5 ? '满足' : '不满足'
   const format = (v: number, digits: number) => new Intl.NumberFormat('zh-CN', {minimumFractionDigits:0, maximumFractionDigits:digits}).format(v)
   if (metric.unit === 'ratio') return `${format(metric.value * 100, 2)}%`

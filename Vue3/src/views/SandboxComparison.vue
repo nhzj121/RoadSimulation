@@ -1,6 +1,6 @@
 <template>
   <main class="sandbox-comparison">
-    <header><div><span>HISTORICAL EXECUTION COMPARISON</span><h1>数据沙箱 · 历史结果对比</h1><p>对比两次已完整完成的历史运行，查看四目标和全部评价项。</p></div><router-link to="/sandbox/tasks">返回任务列表</router-link></header>
+    <header><div><span>HISTORICAL EXECUTION COMPARISON</span><h1>数据沙箱 · 历史结果对比</h1><p>对比两次已完整完成的历史运行，查看六项优化指标和全部评价项。</p></div><router-link to="/sandbox/tasks">返回任务列表</router-link></header>
     <section class="selection-card"><h2>选择两次执行</h2><p>双方开始时间、每轮时长和总轮数需一致；允许策略、基础数据、天气和事件设置不同。</p>
       <div class="selectors"><label>A · 参考方案<select v-model="leftId"><option value="">请选择</option><option v-for="item in options" :key="item.execution_id" :value="item.execution_id" :disabled="item.execution_status!=='COMPLETED'">{{ item.run_spec_key }} / r{{ item.run_spec_revision }} · {{ item.completed_loops }}轮 · {{ item.execution_status }} · {{ item.execution_id }}</option><option v-if="leftId && !options.some(v=>v.execution_id===leftId)" :value="leftId">{{ leftId }}</option></select></label>
       <label>B · 对照方案<select v-model="rightId"><option value="">请选择</option><option v-for="item in options" :key="item.execution_id" :value="item.execution_id" :disabled="item.execution_status!=='COMPLETED'">{{ item.run_spec_key }} / r{{ item.run_spec_revision }} · {{ item.completed_loops }}轮 · {{ item.execution_status }} · {{ item.execution_id }}</option><option v-if="rightId && !options.some(v=>v.execution_id===rightId)" :value="rightId">{{ rightId }}</option></select></label></div>
@@ -10,11 +10,12 @@
     </section>
     <p v-if="error" class="error" role="alert">{{ comparisonReason(error) }}；当前没有已确认的对比结果，请重新选择或重试。</p>
     <SandboxComparisonSummary v-if="comparison" :comparison="comparison" />
-    <section v-if="histories" class="objective-trends"><h2>四目标 · 完整趋势对比</h2><p>各点采用该轮结束时的运行累计评价，最终点与上方最终结果一致。悬停联动查看同一轮，缩放可查看局部。</p><div class="trend-grid"><SandboxComparisonTrend v-for="id in objectiveIds" :key="id" :left="histories.left" :right="histories.right" :metric-id="id" /></div></section>
-    <section v-if="comparison" class="selection-card"><h2>其它评价项与单指标分析</h2><label>评价项 <select v-model="metricId"><optgroup v-for="group in metricGroups" :key="group.id" :label="group.name"><option v-for="m in group.metrics" :key="m.metricId" :value="m.metricId">{{ m.displayName }}（{{ m.unit }}）</option></optgroup></select></label><SandboxComparisonBars v-if="selectedMetric" :metric="selectedMetric" /><SandboxComparisonTrend v-if="histories && metricId" :left="histories.left" :right="histories.right" :metric-id="metricId" /></section>
+    <section v-if="histories" class="objective-trends"><h2>六项优化指标 · 完整趋势对比</h2><p>各点采用该轮结束时的运行累计评价，最终点与上方最终结果一致。悬停联动查看同一轮，缩放可查看局部。</p><div class="trend-grid"><SandboxComparisonTrend v-for="id in objectiveIds" :key="id" :left="histories.left" :right="histories.right" :metric-id="id" /></div></section>
+    <section v-if="comparison" class="selection-card"><h2>其它评价项与单指标分析</h2><label>评价项 <select v-model="metricId"><optgroup v-for="group in metricGroups" :key="group.id" :label="group.name"><option v-for="m in group.metrics" :key="m.metricId" :value="m.metricId">{{ objectiveName(m.metricId,m.displayName) }}（{{ m.unit }}）</option></optgroup></select></label><SandboxComparisonBars v-if="selectedMetric" :metric="selectedMetric" /><SandboxComparisonTrend v-if="histories && metricId" :left="histories.left" :right="histories.right" :metric-id="metricId" /></section>
   </main>
 </template>
 <script setup lang="ts">
+import { objective,objectiveName } from '../utils/evaluationObjectives'
 import { computed, ref, watch, onMounted, onBeforeUnmount } from 'vue'
 import { useRoute } from 'vue-router'
 import { sandboxApi } from '../api/sandbox'
@@ -27,7 +28,8 @@ import {objectiveIds} from '../sandbox/results'
 const route=useRoute(),leftId=ref(String(route.query.left||'')),rightId=ref(String(route.query.right||''))
 const session=createComparisonState(),{comparison,histories,loading,error}=session
 const metricId=ref('emptyMileageRatio'),selectedMetric=computed(()=>comparison.value?.metrics.find(m=>m.metricId===metricId.value))
-const metricGroups=computed(()=>Array.from(new Set(comparison.value?.metrics.map(m=>m.category)||[])).map(id=>({id,name:comparisonCategories[id]||id,metrics:comparison.value!.metrics.filter(m=>m.category===id)})))
+const groupOf=(m:{metricId:string;category:string})=>objective(m.metricId)?'GLOBAL_OBJECTIVE':m.category
+const metricGroups=computed(()=>Array.from(new Set(comparison.value?.metrics.map(groupOf)||[])).map(id=>({id,name:comparisonCategories[id]||id,metrics:comparison.value!.metrics.filter(m=>groupOf(m)===id)})))
 watch(comparison,value=>{if(value && !value.metrics.some(m=>m.metricId===metricId.value))metricId.value=value.metrics[0]?.metricId||''})
 const options=ref<SandboxExecutionList['items']>([]),hasMore=ref(true),listLoading=ref(false),listError=ref('')
 let offset=0,disposed=false,listController:AbortController|undefined

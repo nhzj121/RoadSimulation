@@ -1,3 +1,4 @@
+import { canCompare, objectiveName, objective } from '../utils/evaluationObjectives'
 import type { EvaluationSnapshot } from '../types/evaluation'
 import {comparisonColors} from './comparison'
 
@@ -10,7 +11,7 @@ const stable=(value:unknown):string=>JSON.stringify(value,(_key,v)=>v && typeof 
 export function buildComparisonTrend(left:EvaluationSnapshot[],right:EvaluationSnapshot[],id:string):ComparisonTrend {
   const all=[...left,...right],metric=all.find(s=>s.metrics[id])?.metrics[id],unit=metric?.unit||''
   const anchor=all[0],field=threshold[id]
-  const compatible=!!metric && left.length===right.length && left.length>0 && all.every(s=>s.contractVersion==='1.9'
+  const compatible=!!metric && left.length===right.length && left.length>0 && all.every(s=>canCompare(anchor.contractVersion,s.contractVersion,id) && (!objective(id) || objective(id)?.unit===unit)
     && (!s.metrics[id] || s.metrics[id].metricId===id && s.metrics[id].unit===unit && s.metrics[id].category===metric.category)
     && (!modelMetrics.has(id) || !!s.energyEmissionModel && stable(s.energyEmissionModel)===stable(anchor.energyEmissionModel))
     && (!field || typeof s.thresholds?.[field as keyof typeof s.thresholds]==='number' && s.thresholds[field as keyof typeof s.thresholds]===anchor.thresholds?.[field as keyof typeof s.thresholds]))
@@ -20,7 +21,7 @@ export function buildComparisonTrend(left:EvaluationSnapshot[],right:EvaluationS
     return {loopIndex:s.loopIndex,simTime:s.simTime,raw,value:usable?(unit==='ratio'?raw!*100:raw):null,unit:m?.unit||'',
       status:m?.status||'MISSING',reason:m?.reason||'',contract:s.contractVersion,snapshotStatus:s.snapshotStatus}
   })
-  return {name:metric?.displayName||id,unit:unit==='ratio'?'%':unit,boolean:unit==='boolean',left:points(left),right:points(right),message:compatible?'':'指标契约、单位、阈值或模型不兼容；仅保留原始记录，不共用数值轴。'}
+  return {name:objectiveName(id, metric?.displayName),unit:unit==='ratio'?'%':unit,boolean:unit==='boolean',left:points(left),right:points(right),message:!metric?'未记录':id==='terminalDeliveredTonnes' && all.some(s=>s.contractVersion==='1.9')?'旧版未记录末端运输吨位，无法比较。':compatible?'':'指标契约、单位、阈值或模型不兼容；仅保留原始记录，不共用数值轴。'}
 }
 export function comparisonTooltip(model:ComparisonTrend,index:number) {
   const a=model.left[index],b=model.right[index];if(!a || !b)return ''

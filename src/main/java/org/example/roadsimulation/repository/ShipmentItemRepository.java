@@ -59,4 +59,19 @@ public interface ShipmentItemRepository extends JpaRepository<ShipmentItem, Long
     @Query("SELECT si FROM ShipmentItem si LEFT JOIN FETCH si.assignment WHERE si.goods.id = :goodsId")
     List<ShipmentItem> findByGoodsIdWithAssignment(@Param("goodsId") Long goodsId);
 
+
+    interface ProductionDestination {
+        Long getItemId();
+        org.example.roadsimulation.entity.ProductionPlanNode.NodeRole getDestinationRole();
+    }
+
+    // 左连接保留缺失生产关联的子项，避免漏报为零。与 findAll 使用同一事务快照。
+    @Query("""
+            select i.id as itemId, n.nodeRole as destinationRole
+            from ShipmentItem i join i.shipment sh
+            left join ProcessingExecutionFlow f on f.shipment = sh
+            left join f.toExecution ex left join ex.planNode n
+            where sh.demandSource = org.example.roadsimulation.entity.ShipmentDemandSource.PRODUCTION
+            """)
+    List<ProductionDestination> findProductionDestinations();
 }

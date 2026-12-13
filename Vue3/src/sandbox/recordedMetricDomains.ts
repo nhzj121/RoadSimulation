@@ -1,3 +1,4 @@
+import { supportedContract } from '../utils/evaluationObjectives'
 import type { EvaluationMetricValue, EvaluationSnapshot } from '../types/evaluation'
 
 export interface RecordedMetricGroup { category: string; metrics: EvaluationMetricValue[] }
@@ -40,7 +41,7 @@ for (const [unit, ids] of [
 ]) for (const id of ids.split(' ')) units[id] = unit
 
 export function recordedDomainCompatibility(snapshot: EvaluationSnapshot, category: string): string {
-  if (snapshot.contractVersion !== '1.9') return '未知历史评价契约：仅展示记录原值、单位与状态，不套用当前图表规则。'
+  if (!supportedContract(snapshot.contractVersion)) return '未知历史评价契约：仅展示记录原值、单位与状态，不套用当前图表规则。'
   const prefix = ({ VEHICLE: 'vehicle', CARGO: 'cargo', TASK: 'task' } as Record<string, string>)[category]
   if (!prefix) return ''
   for (const [id, unit] of Object.entries(units)) {
