@@ -167,6 +167,9 @@
               <RandomEventPanel
                   :active-events="monitorActiveEvents"
                   :display-events="[...manualDisplayEvents.values()]"
+                  :pending-events="[...pendingServiceDelays.values()]"
+                  @cancel-preset="cancelServiceDelay"
+                  :replacement-events="activeReplacementEvents"
                   :display-history="manualDisplayHistory"
                   read-only
               />
@@ -228,6 +231,7 @@
               </div>
               <div class="vehicle-floating-info-subtitle">
                 ID: {{ floatingVehicleInfo.vehicleId || '-' }}
+                <span v-if="floatingReplacement"> · 接替 {{ floatingReplacement.originalPlate }}</span>
               </div>
             </div>
             <button
@@ -249,10 +253,15 @@
           </div>
 
           <div class="vehicle-floating-info-body">
+            <div v-if="floatingServicePreset" class="service-preset">
+              <strong>已预设 · {{ floatingServicePreset.eventTypeText }}</strong>
+              <span>下一站 {{ floatingServicePreset.serviceStop.poiName }} · 延误 {{ floatingServicePreset.durationSeconds / 60 }} 分钟</span>
+              <ElButton size="small" @click.stop="cancelServiceDelay(floatingServicePreset)">取消预设</ElButton>
+            </div>
             <VehicleImpactDetails :vehicle="floatingVehicleImpactDisplay" :weather="monitorWeather" />
             <VehicleWorkspaceDetail
                 :status="floatingVehicleLiveStatus" :loading="floatingVehicleInfo.loading"
-                :action="floatingVehicleDisplayInfo.actionDescription"
+                :action="isDriverResting(floatingDriver) ? '停车休息中' : floatingVehicleDisplayInfo.actionDescription"
                 :task="[
                   { label: 'Assignment', value: floatingVehicleDisplayAssignment.assignmentId || '-' },
                   { label: 'Driver', value: floatingVehicleDriverText },
@@ -267,6 +276,9 @@
                   { current: formatFloatingVehicleMeasurement(floatingVehicleDisplayInfo.currentVolume), limit: formatFloatingVehicleMeasurement(floatingVehicleDisplayInfo.maxVolumeCapacity), unit: 'm³', percent: floatingVehicleVolumePercent }
                 ]"
             >
+            <div v-if="floatingDriver.driverCondition" class="driver-condition-row">
+              驾驶状态 <DriverCondition :condition="floatingDriver.driverCondition" :previous="floatingDriver.previousCondition" />
+            </div>
             <div
                 v-if="floatingVehicleVrpRows.length > 0"
                 class="vehicle-floating-section vehicle-floating-vrp"
@@ -303,10 +315,6 @@
                 <strong>{{ floatingVehicleInfo.vehicleDetail.vehicleType || '-' }}</strong>
                 <span>Capacity</span>
                 <strong>{{ floatingVehicleInfo.vehicleDetail.maxLoadCapacity || 0 }} t</strong>
-                <template v-if="floatingVehicleInfo.replacementEventId === null && floatingVehicleInfo.vehicleDetail.driverName">
-                  <span>Driver</span>
-                  <strong>{{ floatingVehicleInfo.vehicleDetail.driverName }}</strong>
-                </template>
               </div>
             </div>
           </div>
@@ -319,18 +327,20 @@
               <option value="congestion">拥堵</option>
               <option value="repair">原地修理</option>
               <option value="replacement" :disabled="!manualReplacement.available.value">需要换车</option>
+              <option v-if="vehicleEventTarget.nextStop" value="delay">下一站{{ vehicleEventTarget.nextStop.label }}</option>
             </select>
-            <small v-if="!manualReplacement.available.value">手动换车需启用运输事件并完成普通库迁移。</small>
+            <p v-if="vehicleEventType === 'delay'">抵达「{{ vehicleEventTarget.nextStop.poiName }}」后自动触发，仅影响本次动画。</p>
+            <small v-else-if="!manualReplacement.available.value">手动换车需启用运输事件并完成普通库迁移。</small>
             <template v-if="vehicleEventType !== 'replacement'">
-              <label>持续时长（播放分钟）</label>
+              <label>{{ vehicleEventType === 'delay' ? '额外延误' : '持续时长' }}（播放分钟）</label>
               <ElInputNumber v-model="vehicleEventMinutes" :min="30" :max="vehicleEventType === 'repair' ? 180 : 240"
-                :step="30" :precision="0" :disabled="vehicleEventSubmitting" aria-label="持续时长（播放分钟）" />
+                :step="30" :precision="0" :disabled="vehicleEventSubmitting" :aria-label="vehicleEventType === 'delay' ? '额外延误（播放分钟）' : '持续时长（播放分钟）'" />
             </template>
             <p v-else>原车停在当前画面位置，接替车到场后接续。原车恢复前暂停接单。</p>
           </div>
           <template #footer>
             <ElButton :disabled="vehicleEventSubmitting" @click="vehicleEventDialog = false">关闭</ElButton>
-            <ElButton type="danger" :loading="vehicleEventSubmitting" @click="submitVehicleEvent">确认触发</ElButton>
+            <ElButton type="danger" :loading="vehicleEventSubmitting" @click="submitVehicleEvent">{{ vehicleEventType === 'delay' ? '确认预设' : '确认触发' }}</ElButton>
           </template>
         </ElDialog>
         </div>
@@ -388,17 +398,20 @@
                     :id="`vehicle-item-${v.id}`"
                     class="vehicle-monitor-item"
                     :class="{ 'vehicle-item-highlighted': highlightedVehicleId === v.id }"
-                    @click="v.displayOnly ? v.focus() : openVehicleFloatingInfo(v, { source: 'panel' })"
+                    @click="v.displayOnly ? openReplacementDetails(v.replacementEventId, true) : openVehicleFloatingInfo(v, { source: 'panel' })"
                 >
                   <span class="status-dot" :style="{ backgroundColor: statusMap[v.status]?.color || '#ccc' }"></span>
                   <div class="vehicle-monitor-main">
                     <div class="vehicle-monitor-title">
                       <span class="vehicle-id">{{ v.licensePlate }}</span>
-                      <span class="vehicle-status-text">{{ statusMap[v.status]?.text || v.status || '未知' }}</span>
+                      <span class="vehicle-status-text">{{ isDriverResting(v) ? '停车休息' : statusMap[v.status]?.text || v.status || '未知' }}</span>
                     </div>
                     <div class="vehicle-monitor-desc">
-                      {{ v.actionDescription || v.currentAssignment || '暂无任务信息' }}
-                      <span v-if="v.driverName"> · 司机 {{ v.driverName }}（{{ driverStatusMap[v.driverStatus]?.text || '未知' }}）</span>
+                      {{ isDriverResting(v) ? v.currentAssignment : v.actionDescription || v.currentAssignment || '暂无任务信息' }}
+                    </div>
+                    <div class="monitor-driver">
+                      <span>{{ driverLabel(v, driverStatusMap) }}</span>
+                      <DriverCondition :condition="v.driverCondition" :previous="v.previousCondition" />
                     </div>
                     <div v-if="!v.displayOnly" class="vehicle-mini-metrics">
                       <span>载重 {{ v.currentLoad?.toFixed(1) || '0.0' }}/{{ v.maxLoadCapacity?.toFixed(1) || '0.0' }}t</span>
@@ -453,7 +466,7 @@
             <ElTabPane label="任务监控" name="assignments">
               <div class="monitor-tab-body transport-monitor-list">
                 <div
-                    v-for="assignment in displayMonitorAssignments"
+                    v-for="assignment in visibleTransportTasks"
                     :key="assignment.assignmentId"
                     class="transport-monitor-item"
                     :class="{ 'transport-item-highlighted': highlightedAssignmentId === assignment.assignmentId }"
@@ -461,7 +474,7 @@
                 >
                   <div class="transport-item-title">
                     <span class="transport-main-text">任务 {{ assignment.assignmentId }}</span>
-                    <span class="transport-status">{{ assignment.displayStatusText || assignment.statusText || assignment.status || '未知' }}</span>
+                    <span class="transport-status">{{ isDriverResting(assignment) ? '停车休息' : assignment.displayStatusText || assignment.statusText || assignment.status || '未知' }}</span>
                   </div>
                   <div class="transport-item-desc">
                     {{ assignment.startPOIName || '未知起点' }} → {{ assignment.endPOIName || '未知终点' }}
@@ -469,15 +482,16 @@
                   <div class="transport-item-desc">
                     {{ assignment.licensePlate || '未分配车辆' }} · {{ assignment.goodsName || '暂无货物信息' }}
                   </div>
-                  <div v-if="assignment.driverName" class="transport-item-desc">
-                    司机 {{ assignment.driverName }} · {{ driverStatusMap[assignment.driverStatus]?.text || '未知' }}
+                  <div class="monitor-driver">
+                    <span>{{ driverLabel(assignment, driverStatusMap) }}</span>
+                    <DriverCondition :condition="assignment.driverCondition" :previous="assignment.previousCondition" />
                   </div>
                   <div class="transport-meta-row">
                     <span>运单 {{ assignment.shipmentRefNos?.join(', ') || '无' }}</span>
                     <span>数量 {{ assignment.quantity || 0 }}</span>
                   </div>
                 </div>
-                <div v-if="displayMonitorAssignments.length === 0" class="monitor-empty">
+                <div v-if="visibleTransportTasks.length === 0" class="monitor-empty">
                   暂无活跃运输任务
                 </div>
               </div>
@@ -1156,6 +1170,8 @@ import ModeNavigationButton from './ModeNavigationButton.vue';
 import { beginNavigationOperation, navigationState, setLocalOrdinaryNavigation, clearLocalOrdinaryNavigation } from '../navigation/modeNavigation';
 import VehicleImpactDetails from './VehicleImpactDetails.vue';
 import VehicleWorkspaceDetail from './VehicleWorkspaceDetail.vue';
+import DriverCondition from './DriverCondition.vue';
+import { currentDriver, displayDriver, driverLabel, driverSnapshots, isDriverResting, setRestBadge } from '../utils/driverCondition';
 import { useRouter } from 'vue-router';
 import { useVehicleArrivalMonitor } from '@/composables/useVehicleArrivalMonitor';
 import { poiManagerApi } from "../api/poiManagerApi";
@@ -1163,7 +1179,7 @@ import { simulationController} from "@/api/simulationController";
 import RandomEventPanel from './RandomEventPanel.vue';
 import { useManualReplacement } from '../composables/useManualReplacement';
 import { captureRemainingRoute } from '../utils/manualReplacementPlayback';
-import { advanceDisplayEvent, createDisplayEvent, displayEventDuration } from '../utils/manualVehicleDisplayEvent';
+import { advanceDisplayEvent, createDisplayEvent, displayEventDuration, matchesServiceStop, nextServiceStop } from '../utils/manualVehicleDisplayEvent';
 import WeatherPanel from './WeatherPanel.vue';
 import request from "../utils/request";
 // Phase 6C：新增独立评价视图，不向地图动画管理器注入任何评价状态。
@@ -3854,7 +3870,7 @@ class VehicleStatusManager {
       }
 
       // 4. 更新车辆图标
-      this.updateVehicleIcon(vehicleId, status);
+      this.updateVehicleIcon(vehicleId, status, additionalData.serviceDelay);
 
       // 5. 触发状态变化回调
       this.triggerStatusChange(vehicleId, oldStatus, status, vehicle);
@@ -3965,7 +3981,7 @@ class VehicleStatusManager {
   /**
    * 更新车辆图标
    */
-  updateVehicleIcon(vehicleId, status) {
+  updateVehicleIcon(vehicleId, status, serviceDelay) {
     const marker = this.vehicleMarkers.get(vehicleId);
     if (!marker) {
       console.warn(`[VehicleStatusManager] 车辆ID ${vehicleId} 的标记未找到`);
@@ -3987,13 +4003,21 @@ class VehicleStatusManager {
     };
 
     // 创建新图标
-    const newIcon = createVehicleIcon(32, status, color, { ...iconMeta, vehicleId });
+    const newIcon = createVehicleIcon(32, status, serviceDelay ? '#d65d0e' : color, { ...iconMeta, vehicleId });
+    const resting = this.assignmentData.get(vehicleId)?.driverResting;
+    if (resting) setRestBadge(newIcon, true);
+    if (serviceDelay) {
+      const warning = document.createElement('span');
+      warning.textContent = '!';
+      warning.style.cssText = 'position:absolute;left:-6px;top:-6px;width:16px;line-height:16px;text-align:center;border-radius:50%;background:#fff3d9;color:#973c00;border:1px solid #d65d0e;font-weight:700';
+      newIcon.appendChild(warning);
+    }
 
     // 更新标记
     marker.setContent(newIcon);
 
     // 更新标记标题
-    const newTitle = `${vehicle?.licensePlate || '车辆'} - ${this.getStatusText(status)}`;
+    const newTitle = `${vehicle?.licensePlate || '车辆'} - ${resting ? '司机休息中' : serviceDelay?.label || this.getStatusText(status)}`;
     marker.setTitle(newTitle);
 
     console.log(`[VehicleStatusManager] 车辆ID ${vehicleId} 图标已更新: ${status}`);
@@ -4076,6 +4100,8 @@ class VehicleAnimation {
     this.isCompleted = false;
     this.isStopped = false;
     this.arrivalRetryTimer = null;
+    this.servicing = false;
+    this.delayedService = false;
     this.currentStage = 1; // 1: 前往装货点, 2: 运输到卸货点
     this.currentProgress = 0;
     this.currentSegment = 0;
@@ -4089,6 +4115,7 @@ class VehicleAnimation {
     this.environmentSpeedFactor = 1;
     this.eventSpeedFactor = 1;
     this.activeRandomEvent = null;
+    this.driverResting = false;
     this.drivingSnapshot = null;
     this.replacementRecoveryMode = Boolean(routeData.replacementRecovery || assignment.replacementRecovery);
     this.replacementRecoveryInitialized = false;
@@ -4393,9 +4420,35 @@ class VehicleAnimation {
   startDisplayEvent(event, notify) {
     this.displayEvent = event;
     this.notifyDisplayEvent = notify;
-    this.lastUpdateTime = performance.now();
     notify({ ...event });
+    if (event.status === 'PENDING') return;
+    this.lastUpdateTime = performance.now();
     this._updateMarkerPosition();
+  }
+
+  beginServiceDelay(path) {
+    const event = this.displayEvent;
+    if (event?.status !== 'PENDING') return false;
+    if (!matchesServiceStop(this, event.serviceStop)) {
+      this.finishDisplayEvent('STOP_CHANGED');
+      return false;
+    }
+    const stop = event.serviceStop;
+    event.status = 'ACTIVE';
+    this.delayedService = true;
+    this.currentPosition = [...path[path.length - 1]];
+    this.currentProgress = 1;
+    this.movingMarker?.setPosition(this.currentPosition);
+    const assignment = this.routeData.assignment;
+    this.statusManager?.updateVehicleStatus(this.vehicleId, stop.action === 'LOAD' ? 'LOADING' : 'UNLOADING', {
+      assignment, position: this.currentPosition, serviceDelay: stop,
+      currentLoad: this.runtimeLoad ?? assignment.currentLoad,
+      currentVolume: this.runtimeVolume ?? assignment.currentVolume,
+      actionDescription: `${stop.label} · ${stop.poiName}`,
+      vrpProgress: this._syncRuntimeState?.({ activeNode: this._getNextNode(), activeAction: stop.action })
+    });
+    this.notifyDisplayEvent({ ...event });
+    return true;
   }
 
   finishDisplayEvent(reason = 'ELAPSED') {
@@ -4407,7 +4460,7 @@ class VehicleAnimation {
   }
 
   advanceAnimationTime(realSeconds) {
-    if (this.replacementDisplayFrozen) return;
+    if (this.replacementDisplayFrozen || this.servicing) return;
     const playbackSeconds = Math.max(0, realSeconds * this.speedFactor);
     let drivingSeconds = playbackSeconds;
     if (this.displayEvent) {
@@ -4416,6 +4469,8 @@ class VehicleAnimation {
       if (this.displayEvent.remainingSeconds === 0) this.finishDisplayEvent();
       else if (before !== this.displayEvent.remainingSeconds) this.notifyDisplayEvent?.({ ...this.displayEvent });
     }
+    // 作业延误只消耗播放时间。天气和道路速度均不参与倒计时。
+    if (this.delayedService || this.driverResting) return;
     if (!this._isBackendReplacementStopped()) {
       this.animationTime += drivingSeconds * this.environmentSpeedFactor * this.eventSpeedFactor;
     }
@@ -4458,6 +4513,20 @@ class VehicleAnimation {
     );
     // Backend snapshots keep business identity and exceptional stop states authoritative.
     // Normal phase/progress remains frontend-owned so polling cannot move the marker.
+    const resting = Boolean(matchingVehicle && Number(snapshot.assignmentId) === Number(this.assignmentId)
+        && snapshot.driverCondition?.state === 'RESTING');
+    if (resting !== this.driverResting) {
+      this.driverResting = resting;
+      this.lastUpdateTime = null;
+      const task = this.statusManager?.assignmentData?.get(this.vehicleId);
+      if (task && String(task.assignmentId) === String(this.assignmentId)) {
+        task.driverResting = resting;
+        const status = task.frontendStatus || this.statusManager.getVehicleStatus(this.vehicleId) || snapshot?.status;
+        // 预设延误在到站前仍是 PENDING，休息引发的图标刷新不能提前显示受阻标记。
+        const delay = this.displayEvent?.status === 'ACTIVE' ? this.displayEvent.serviceStop : null;
+        this.statusManager.updateVehicleIcon(this.vehicleId, status, delay);
+      }
+    }
     if (matchingVehicle) {
       this.updateBackendVehicleState(snapshot, true);
       if (this._isBackendReplacementStopped() && this.statusManager) {
@@ -4547,7 +4616,7 @@ class VehicleAnimation {
 
   // 动画主循环
   _animate() {
-    if (this.isPaused || this.isCompleted) {
+    if (this.isPaused || this.isCompleted || this.servicing) {
       this.animationFrameId = null;
       return;
     }
@@ -4561,7 +4630,8 @@ class VehicleAnimation {
     const deltaTime = (now - this.lastUpdateTime) / 1000;
     this.advanceAnimationTime(deltaTime);
     this.lastUpdateTime = now;
-    if (this.replacementDisplayFrozen || this._isBackendReplacementStopped()) {
+    if (this.driverResting || this.replacementDisplayFrozen || this._isBackendReplacementStopped()
+        || (this.delayedService && this.displayEvent)) {
       this.animationFrameId = requestAnimationFrame(() => this._animate());
       return;
     }
@@ -4579,6 +4649,12 @@ class VehicleAnimation {
     const totalLength = currentSegments.totalLength;
 
     if (distance >= totalLength) {
+      if (this.beginServiceDelay(currentPath)) {
+        this.animationFrameId = requestAnimationFrame(() => this._animate());
+        return;
+      }
+      // 异步装卸或等待确认时，恢复播放不能再次进入同一节点。
+      this.servicing = true;
       this._completeCurrentStage();
     } else {
       this.currentPosition = this._getPositionByDistance(distance, currentPath, currentSegments);
@@ -4592,7 +4668,7 @@ class VehicleAnimation {
   // 完成当前阶段（修改版）
   async _completeCurrentStage() {
     const currentPath = this._getCurrentPath();
-    if (currentPath && currentPath.length > 0) {
+    if (!this.delayedService && currentPath && currentPath.length > 0) {
       this.currentPosition = [...currentPath[currentPath.length - 1]];
       this._updateMarkerPosition();
     }
@@ -4609,6 +4685,7 @@ class VehicleAnimation {
       // 装货停留2秒（动画时间）
       console.log(`[VehicleAnimation] ${this.licensePlate} 开始装货...`);
       await this._waitWithSpeedFactor(2000);
+      if (this.isStopped) return;
 
       const loadedCargo = this._calculateLoadedCargo();
       let confirmedCargo = await this._reportLoadingCompleted(loadedCargo);
@@ -4627,6 +4704,8 @@ class VehicleAnimation {
 
       // 切换到第二阶段
       this.currentStage = 2;
+      this.servicing = false;
+      this.delayedService = false;
       if (this.statusManager) {
         this.statusManager.updateVehicleStatus(this.vehicleId, 'TRANSPORT_DRIVING', {
           assignment: this.routeData.assignment,
@@ -4658,7 +4737,7 @@ class VehicleAnimation {
       // 卸货停留2秒（动画时间）
       console.log(`[VehicleAnimation] ${this.licensePlate} 开始卸货...`);
       await this._waitWithSpeedFactor(2000);
-      // ToDo
+      if (this.isStopped) return;
       // 完成任务
       this.routeData.assignment.currentLoad = 0;
       this.routeData.assignment.currentVolume = 0;
@@ -4834,17 +4913,7 @@ class VrpVehicleAnimation extends VehicleAnimation {
     }
   }
 
-  // 重写：单段完成后的节点处理逻辑
-  async _completeCurrentStage() {
-    const currentStage = this.stages[this.currentStageIndex];
-    const nodeInfo = currentStage.nodeInfo;
-
-    const currentPath = this._getCurrentPath();
-    if (currentPath && currentPath.length > 0) {
-      this.currentPosition = [...currentPath[currentPath.length - 1]];
-      this._updateMarkerPosition();
-    }
-
+  _applyNodeCargo(nodeInfo) {
     // 累加 Delta 值 (装货是正数，卸货是负数)
     this.runtimeLoad = Math.max(0, this.runtimeLoad + (nodeInfo.weightDelta || 0));
     this.runtimeVolume = Math.max(0, this.runtimeVolume + (nodeInfo.volumeDelta || 0));
@@ -4856,6 +4925,17 @@ class VrpVehicleAnimation extends VehicleAnimation {
       this.unloadedCount += 1;
       this.carriedCount = Math.max(0, this.carriedCount - 1);
     }
+  }
+
+  // 重写：单段完成后的节点处理逻辑
+  async _completeCurrentStage() {
+    const nodeInfo = this._getNextNode();
+    const currentPath = this._getCurrentPath();
+    if (!this.delayedService && currentPath && currentPath.length > 0) {
+      this.currentPosition = [...currentPath[currentPath.length - 1]];
+      this._updateMarkerPosition();
+    }
+    if (!this.delayedService) this._applyNodeCargo(nodeInfo);
 
     // 触发装卸货动作
     const actionStatus = nodeInfo.actionType === 'LOAD' ? 'LOADING' : 'UNLOADING';
@@ -4879,6 +4959,10 @@ class VrpVehicleAnimation extends VehicleAnimation {
 
     // 模拟装卸停留 2 秒 (受全局速度因子影响)
     await this._waitWithSpeedFactor(2000);
+    if (this.isStopped) return;
+    if (this.delayedService) this._applyNodeCargo(nodeInfo);
+    this.delayedService = false;
+    this.servicing = false;
 
     // 推进到下一段
     this.currentStageIndex++;
@@ -5459,6 +5543,7 @@ const resetSimulation = async () => {
 
       manualReplacement.clear({ forget: true });
       manualDisplayEvents.clear();
+      pendingServiceDelays.clear();
       manualDisplayHistory.value = [];
       vehicleEventDialog.value = false;
       ElMessage.success('仿真已重置');
@@ -5777,10 +5862,18 @@ const driverStatusMap = {
 const vehicles = reactive([]); // 车辆列表，将从Assignment中获取
 const monitorShipments = reactive([]);
 const monitorAssignments = reactive([]);
+const driverDisplay = shallowRef(new Map());
+const driverForTask = task => displayDriver(driverDisplay.value, task);
+function replacementDriver(vehicle) {
+  return vehicle.phase === 'HANDED_OFF'
+      ? driverForTask({ assignmentId: vehicle.assignmentId, vehicleId: vehicle.id })
+      : currentDriver(null);
+}
 const monitorVehicles = reactive([]);
 const monitorLinks = reactive([]);
 const monitorActiveEvents = reactive([]);
 const manualDisplayEvents = reactive(new Map());
+const pendingServiceDelays = reactive(new Map());
 const manualDisplayHistory = ref([]);
 const monitorWeather = ref(null);
 const weatherPanel = ref(null);
@@ -5793,6 +5886,15 @@ const monitorSummary = reactive({
 let activeReplacementAssignments = new Set();
 let finishedReplacementAssignments = new Set();
 const replacementDisplay = reactive(new Map());
+const floatingReplacement = computed(() => replacementDisplay.get(floatingVehicleInfo.replacementEventId));
+
+function openReplacementDetails(eventId, center = false) {
+  // Both entry points follow the playback event, even if the spare has another backend assignment.
+  const replacement = replacementDisplay.get(eventId);
+  if (!replacement) return;
+  if (center) replacement.focus();
+  return openVehicleFloatingInfo(replacement, { replacementEventId: eventId });
+}
 
 function ownsReplacementRoute(assignmentId) {
   const id = String(assignmentId);
@@ -5872,10 +5974,7 @@ function createReplacementOverlay(event, snapshot) {
         anchor: 'center', offset: new AMapLib.Pixel(0, 0)
       });
       spare.setMap(map);
-      spare.on('click', () => {
-        const replacement = replacementDisplay.get(event.eventId);
-        if (replacement) void openVehicleFloatingInfo(replacement, { replacementEventId: event.eventId });
-      });
+      spare.on('click', () => openReplacementDetails(event.eventId));
     }
     const previous = replacementDisplay.get(row.eventId);
     if (previous?.status === status && previous.phase === row.phase
@@ -5884,6 +5983,7 @@ function createReplacementOverlay(event, snapshot) {
         : legIndex === null ? (loaded ? '接替装货' : '到场交接')
         : status === 'LOADING' ? '装货中' : status === 'UNLOADING' ? '卸货中' : '接替续运';
     replacementDisplay.set(row.eventId, {
+      replacementEventId: row.eventId, originalPlate: row.originalPlate || `车辆 ${row.originalVehicleId}`,
       id: row.spareVehicleId, licensePlate: row.sparePlate, assignmentId: row.assignmentId, status,
       phase: row.phase, task, snapshot, legIndex, loaded, actionDescription,
       currentAssignment: `运输任务 ${row.assignmentId}`,
@@ -5891,6 +5991,12 @@ function createReplacementOverlay(event, snapshot) {
     });
   };
   return {
+    driverResting(row) {
+      const task = findFloatingAssignmentSupplement(row, row.spareVehicleId);
+      const resting = isDriverResting(task);
+      if (spareContent.firstElementChild) setRestBadge(spareContent.firstElementChild, resting);
+      return resting;
+    },
     drawApproach(path, position, row) {
       if (path.length > 1) approach = new AMapLib.Polyline({
         map, path, ...transportRouteStyle('loaded'), strokeColor: '#dc2626'
@@ -5936,6 +6042,41 @@ const manualReplacement = useManualReplacement({
   speed: () => speedFactor.value, render: createReplacementOverlay, ownRoutes: syncReplacementRouteOwnership
 });
 const faultedVehicles = computed(() => manualReplacement.rows.value.filter(row => !row.restored));
+// Restoring the original vehicle does not end the spare's ongoing trip.
+const replacementEnded = row => row.phase === 'FINISHED' || row.phase === 'TERMINATED';
+function replacementEventInfo(row) {
+  const spare = row.sparePlate || (row.spareVehicleId != null ? `车辆 ${row.spareVehicleId}` : null);
+  return {
+    eventId: row.eventId, eventTypeText: '需要换车', replacement: true,
+    licensePlate: row.originalPlate || `车辆 ${row.originalVehicleId}`, spare
+  };
+}
+const activeReplacementEvents = computed(() => manualReplacement.rows.value
+    .filter(row => !replacementEnded(row))
+    .map(row => {
+      const display = replacementDisplay.get(row.eventId);
+      let stage = '等待合格备用车';
+      if (row.phase === 'EN_ROUTE') stage = '赶赴故障点';
+      if (row.phase === 'HANDED_OFF' || row.phase === 'VISUAL_ONLY') {
+        stage = display?.legIndex == null ? '到场交接中'
+            : row.phase === 'VISUAL_ONLY' ? '接替续运中（前端续播）' : '接替续运中';
+      }
+      return { ...replacementEventInfo(row), stage, error: manualReplacement.errors.value[row.eventId] };
+    }));
+
+// The monitor drops restored rows. Remember each terminal transition once, before it disappears.
+watch([manualReplacement.runId, manualReplacement.rows], ([run, rows], [previousRun, previousRows]) => {
+  if (run !== previousRun) {
+    manualDisplayHistory.value = manualDisplayHistory.value.filter(event => !event.replacement);
+  }
+  const recorded = new Set((run === previousRun ? previousRows : []).filter(replacementEnded).map(row => row.eventId));
+  const ended = rows.filter(row => replacementEnded(row) && !recorded.has(row.eventId))
+      .reverse().map(row => ({
+        ...replacementEventInfo(row),
+        result: row.phase === 'FINISHED' ? '续运已结束' : '接替已终止'
+      }));
+  if (ended.length) manualDisplayHistory.value = [...ended, ...manualDisplayHistory.value].slice(0, 50);
+});
 const faultActionBusy = ref(false);
 const vehicleEventDialog = ref(false);
 // 确认时会与动画管理器比较同一实例，弹窗只监听目标整体替换。
@@ -5943,7 +6084,11 @@ const vehicleEventTarget = shallowRef(null);
 const vehicleEventType = ref('congestion');
 const vehicleEventMinutes = ref(60);
 const vehicleEventSubmitting = ref(false);
+const floatingServicePreset = computed(() => floatingVehicleInfo.replacementEventId === null
+    ? pendingServiceDelays.get(String(floatingVehicleDisplayAssignment.value.assignmentId)) : null);
 const canOpenVehicleEvent = computed(() => ordinaryManualEvents() && isSimulationRunning.value
+  && !isDriverResting(floatingDriver.value)
+  && !floatingServicePreset.value
   && floatingVehicleInfo.replacementEventId === null
   && ['ORDER_DRIVING', 'TRANSPORT_DRIVING'].includes(floatingVehicleLiveDisplay.value.currentStatus)
   && !floatingVehicleImpactDisplay.value?.activeEvent
@@ -5954,7 +6099,7 @@ function openVehicleEvent() {
   const animation = getFloatingAnimation(findVisibleVehicleRouteData(floatingVehicleInfo.vehicleId));
   vehicleEventTarget.value = {
     vehicleId: Number(floatingVehicleInfo.vehicleId), assignmentId: Number(assignment.assignmentId),
-    plate: floatingVehicleTitle.value, animation
+    plate: floatingVehicleTitle.value, animation, nextStop: nextServiceStop(animation)
   };
   vehicleEventType.value = 'congestion';
   vehicleEventMinutes.value = 60;
@@ -5974,6 +6119,11 @@ async function submitVehicleEvent() {
     if (ownsReplacementRoute(target.assignmentId) || animation.displayEvent) {
       throw new Error('当前任务已有手动事件或正在接替，请等待处理完成');
     }
+    const preset = vehicleEventType.value === 'delay';
+    if (animation.driverResting) throw new Error('司机正在停车休息');
+    if (preset && !matchesServiceStop(animation, target.nextStop)) {
+      throw new Error('该站已到达或路线已变更，请重新选择下一站');
+    }
     const status = projectVisibleVehicleForSidebar(target.vehicleId)?.status;
     if (!['ORDER_DRIVING', 'TRANSPORT_DRIVING'].includes(status)) {
       const statusText = vehicleStatusPresentation(status).text;
@@ -5985,11 +6135,12 @@ async function submitVehicleEvent() {
       await manualReplacement.start(target.vehicleId, target.assignmentId, snapshot);
     } else {
       const event = createDisplayEvent({ ...target, licensePlate: target.plate,
-        repair: vehicleEventType.value === 'repair', minutes: vehicleEventMinutes.value });
+        repair: vehicleEventType.value === 'repair', minutes: vehicleEventMinutes.value,
+        serviceStop: preset ? target.nextStop : null });
       animation.startDisplayEvent(event, updateManualDisplayEvent);
     }
     vehicleEventDialog.value = false;
-    ElMessage.success('车辆事件已触发');
+    ElMessage.success(preset ? '已预设，到达下一站后触发' : '车辆事件已触发');
   } catch (error) {
     ElMessage.error(error?.response?.data?.message || error.message || '车辆事件触发失败');
     if (vehicleEventType.value === 'replacement') void manualReplacement.refresh();
@@ -5998,8 +6149,26 @@ async function submitVehicleEvent() {
   }
 }
 
+function cancelServiceDelay(event) {
+  const animation = findAssignmentAnimation(event.assignmentId);
+  if (animation?.displayEvent?.eventId !== event.eventId || animation.displayEvent.status !== 'PENDING') {
+    ElMessage.warning('预设已生效或已结束');
+    return;
+  }
+  animation.finishDisplayEvent('CANCELLED');
+  ElMessage.success('已取消下一站延误预设');
+}
+
 function updateManualDisplayEvent(event) {
   const key = String(event.assignmentId);
+  if (event.status === 'PENDING') {
+    pendingServiceDelays.set(key, event);
+    return;
+  }
+  if (pendingServiceDelays.get(key)?.eventId === event.eventId) {
+    pendingServiceDelays.delete(key);
+    if (event.status !== 'ACTIVE') return; // 未触发的预设不计入事件历史
+  }
   if (event.status === 'ACTIVE') manualDisplayEvents.set(key, event);
   else {
     manualDisplayEvents.delete(key);
@@ -6038,7 +6207,10 @@ function pickFloatingQuantity(...values) {
 }
 
 function getFloatingAnimation(routeData) {
-  const assignmentId = routeData?.assignment?.assignmentId;
+  return findAssignmentAnimation(routeData?.assignment?.assignmentId);
+}
+
+function findAssignmentAnimation(assignmentId) {
   if (assignmentId === null || assignmentId === undefined || !animationManager?.animations) {
     return null;
   }
@@ -6114,7 +6286,7 @@ function projectReplacementVehicleDetails(replacement) {
       routeName: pickFloatingText(task.routeName, monitorTask?.routeName),
       goodsName: pickFloatingText(task.goodsName, monitorTask?.goodsName), quantity,
       startPOIName: from, endPOIName: to,
-      driverName: assigned?.driverName, driverStatus: assigned?.driverStatus,
+      ...replacementDriver(replacement),
       vrp: snapshot.vrp, nodes
     },
     vehicleInfo: {
@@ -6130,7 +6302,7 @@ function projectReplacementVehicleDetails(replacement) {
 
 const floatingVehicleLiveDisplay = computed(() => {
   if (floatingVehicleInfo.replacementEventId !== null) {
-    const replacement = replacementDisplay.get(floatingVehicleInfo.replacementEventId);
+    const replacement = floatingReplacement.value;
     return replacement ? projectReplacementVehicleDetails(replacement) : {};
   }
   const cachedAssignment = floatingVehicleInfo.assignment || {};
@@ -6140,7 +6312,7 @@ const floatingVehicleLiveDisplay = computed(() => {
   const routeAssignment = routeData?.assignment || null;
   if (!projectedVehicle || !routeAssignment) {
     return {
-      assignment: cachedAssignment,
+      assignment: { ...cachedAssignment, ...driverForTask(cachedAssignment) },
       vehicleInfo: cachedInfo,
       currentStatus: floatingVehicleInfo.currentStatus
     };
@@ -6159,17 +6331,7 @@ const floatingVehicleLiveDisplay = computed(() => {
     endPOIName: currentLeg.to,
     goodsName: pickFloatingText(routeAssignment.goodsName, cachedSameAssignment.goodsName, supplement.goodsName),
     quantity: pickFloatingQuantity(routeAssignment.quantity, cachedSameAssignment.quantity, supplement.quantity) ?? 0,
-    driverId: routeAssignment.driverId ?? cachedSameAssignment.driverId ?? supplement.driverId ?? projectedVehicle.driverId ?? null,
-    driverName: pickFloatingText(
-        routeAssignment.driverName,
-        cachedSameAssignment.driverName,
-        supplement.driverName,
-        projectedVehicle.driverName
-    ),
-    driverStatus: routeAssignment.driverStatus
-        || cachedSameAssignment.driverStatus
-        || supplement.driverStatus
-        || projectedVehicle.driverStatus
+    ...driverForTask(routeAssignment)
   };
   return {
     assignment: displayAssignment,
@@ -6186,6 +6348,7 @@ const floatingVehicleLiveDisplay = computed(() => {
   };
 });
 const floatingVehicleDisplayAssignment = computed(() => floatingVehicleLiveDisplay.value.assignment || {});
+const floatingDriver = floatingVehicleDisplayAssignment;
 const floatingVehicleDisplayInfo = computed(() => floatingVehicleLiveDisplay.value.vehicleInfo || {});
 const floatingVehicleImpactDisplay = computed(() => {
   if (floatingVehicleInfo.replacementEventId !== null) return null;
@@ -6212,7 +6375,7 @@ const floatingVehicleImpactDisplay = computed(() => {
       animation?.eventSpeedFactor,
       backendEvent ? normalizeFactor(backendEvent.speedFactor) : 1
   );
-  const effectiveSpeedFactor = driving
+  const effectiveSpeedFactor = isDriverResting(floatingDriver.value) ? 0 : driving
       ? weatherFactor * eventFactor * (displayEvent?.speedFactor ?? 1)
       : stopped ? 0 : null;
 
@@ -6224,21 +6387,9 @@ const floatingVehicleImpactDisplay = computed(() => {
     effectiveSpeedFactor
   };
 });
-const floatingVehicleDriverText = computed(() => {
-  const assignment = floatingVehicleDisplayAssignment.value || {};
-  let { driverName, driverStatus } = assignment;
-  if (floatingVehicleInfo.replacementEventId === null) {
-    const vehicleInfo = floatingVehicleInfo.vehicleInfo || {};
-    const vehicleSnapshot = findVehicleSnapshot(floatingVehicleInfo.vehicleId) || {};
-    const vehicleDetail = floatingVehicleInfo.vehicleDetail || {};
-    driverName ||= vehicleInfo.driverName || vehicleSnapshot.driverName || vehicleDetail.driverName;
-    driverStatus ||= vehicleInfo.driverStatus || vehicleSnapshot.driverStatus || vehicleDetail.driverStatus;
-  }
-  if (!driverName) return '-';
-  const statusText = driverStatusMap[driverStatus]?.text || '未知';
-  return `司机 ${driverName}（${statusText}）`;
-});
+const floatingVehicleDriverText = computed(() => driverLabel(floatingDriver.value, driverStatusMap));
 const floatingVehicleLiveStatus = computed(() => {
+  if (isDriverResting(floatingDriver.value)) return { text: '停车休息', color: '#7244bb' };
   const status = floatingVehicleLiveDisplay.value.currentStatus || '-';
   return { text: statusMap[status]?.text || status, color: statusMap[status]?.color || '#ccc' };
 });
@@ -6308,6 +6459,15 @@ const calculateUsagePercent = (current, max) => {
 const firstDefined = (...values) => values.find(value => value !== undefined && value !== null);
 
 const syncTransportMonitorData = (monitorData = {}) => {
+  const runId = monitorData.weather?.runId;
+  const changedRun = runId != null && monitorWeather.value?.runId != null
+      && String(runId) !== String(monitorWeather.value.runId);
+  const playing = Array.from(activeRoutes.value.values(), route => !route.cleaned && route.assignment);
+  for (const vehicle of replacementDisplay.values()) {
+    if (vehicle.phase === 'HANDED_OFF') playing.push({ assignmentId: vehicle.assignmentId, vehicleId: vehicle.id });
+  }
+  driverDisplay.value = driverSnapshots(changedRun || !Object.keys(monitorData).length ? new Map() : driverDisplay.value,
+      monitorData.assignments || [], playing);
   monitorWeather.value = monitorData.weather || null;
   syncWeatherRouteCacheRun(monitorData.weather?.runId);
   monitorShipments.splice(0, monitorShipments.length, ...(monitorData.shipments || []));
@@ -7391,6 +7551,7 @@ function projectVisibleVehicleForSidebar(vehicleId, backendVehicle = null) {
 
   return {
     ...sourceVehicle,
+    ...driverForTask(assignment),
     id: vehicleId,
     vehicleId,
     assignmentId: assignment.assignmentId,
@@ -7422,7 +7583,7 @@ const vehicleMonitorDisplayVehicles = computed(() => {
   for (const vehicle of replacementDisplay.values()) {
     const id = String(vehicle.id);
     if (faultedIds.has(id) || displayedVehicleIds.has(id)) continue;
-    projectedVehicles.push({ ...vehicle, displayOnly: true });
+    projectedVehicles.push({ ...vehicle, ...replacementDriver(vehicle), displayOnly: true });
     displayedVehicleIds.add(id);
   }
   activeRoutes.value.forEach(routeData => {
@@ -7522,6 +7683,23 @@ const displayMonitorAssignments = computed(() => {
       });
 });
 
+// 地图仍在播放时保留任务卡片，不把动画尾段重新计入后端运单统计。
+const visibleTransportTasks = computed(() => {
+  const monitored = new Map(displayMonitorAssignments.value.map(task => [String(task.assignmentId), task]));
+  return visibleAssignmentIds.value.map(id => {
+    const route = getRouteDataForDisplayAssignment(id).assignment;
+    const task = monitored.get(id);
+    const matching = task && String(task.vehicleId) === String(route.vehicleId);
+    const status = getFrontendAssignmentStatus(route);
+    return {
+      ...route,
+      ...(matching ? task : {}),
+      ...driverForTask(route),
+      displayStatusText: status ? displayStatusTextForVehicleStatus(status) : route.statusText
+    };
+  });
+});
+
 const displayMonitorShipments = computed(() => {
   const displayAssignments = displayMonitorAssignments.value;
   return monitorShipments
@@ -7568,6 +7746,7 @@ const getAssignmentFallbackPosition = (assignment) => {
 };
 
 const buildAssignmentFromVehicle = (vehicle) => ({
+  assignmentId: vehicle.assignmentId,
   vehicleId: vehicle.id,
   licensePlate: vehicle.licensePlate,
   vehicleStatus: vehicle.status,
@@ -7862,14 +8041,16 @@ const openVehicleFloatingInfo = async (source, options = {}) => {
   const requestId = ++floatingVehicleRequestId;
   const isCurrentRequest = () => requestId === floatingVehicleRequestId
       && (replacementEventId === null || replacementDisplay.has(replacementEventId));
-  const monitorReady = openVehicleMonitorPanelWithoutMapResize();
-  if (replacementEventId === null) await monitorReady;
+  if (!options.keepMonitorPanel) {
+    const monitorReady = openVehicleMonitorPanelWithoutMapResize();
+    if (replacementEventId === null) await monitorReady;
+  }
   if (!isCurrentRequest()) return;
   const assignment = replacementEventId === null ? resolveFloatingVehicleAssignment(source, vehicleId, options) : null;
   let displayAssignment = assignment;
   const assignmentId = assignment?.assignmentId ?? source?.assignmentId ?? options.assignment?.assignmentId;
   const experimentDisplayInfoPromise = fetchExperimentVehicleDisplayInfo(vehicleId, assignmentId);
-  setFloatingVehicleHighlight(vehicleId);
+  if (!options.keepMonitorPanel) setFloatingVehicleHighlight(vehicleId);
   resetFloatingVehicleInfoPosition();
   applyFloatingVehicleInfoPayload(vehicleId, assignment, null, true, replacementEventId);
   await nextTick();
@@ -7925,13 +8106,7 @@ const focusAssignmentFromPanel = async (assignment) => {
 
   centerMapOnVehicle(position);
 
-  try {
-    const vehicleDetail = assignment.vehicleId ? await getVehicleDetail(assignment.vehicleId) : null;
-    showVehicleInfoWindowFromMarker(infoAssignment, vehicleDetail, position);
-  } catch (error) {
-    console.error('获取任务车辆信息失败:', error);
-    showVehicleInfoWindowFromMarker(infoAssignment, null, position);
-  }
+  await openVehicleFloatingInfo(infoAssignment, { assignment: infoAssignment, keepMonitorPanel: true });
 };
 
 const focusShipmentFromPanel = async (shipment) => {
@@ -7985,202 +8160,7 @@ const focusVehicleFromPanel = async (vehicle) => {
   }
 
   centerMapOnVehicle(position);
-  await handleVehicleMarkerClick(assignment, position);
-};
-
-// 处理车辆标记点击事件
-const handleVehicleMarkerClick = async (assignment, positionOverride = null) => {
-  console.log('点击车辆标记:', assignment);
-  console.log('尝试滚动到车辆ID:', assignment.vehicleId);
-
-  await openMonitorPanel('vehicles');
-
-  // 滚动到车辆监控面板中的对应车辆
-  if (assignment.vehicleId) {
-    scrollToVehicle(assignment.vehicleId);
-  }
-
-  centerMapOnVehicle(positionOverride || getAssignmentFallbackPosition(assignment));
-
-  try {
-    // 获取车辆详细信息
-    const vehicleDetail = await getVehicleDetail(assignment.vehicleId);
-
-    // 显示车辆信息窗口
-    showVehicleInfoWindowFromMarker(assignment, vehicleDetail, positionOverride);
-  } catch (error) {
-    console.error('获取车辆信息失败:', error);
-    // 显示基本信息
-    showVehicleInfoWindowFromMarker(assignment, null, positionOverride);
-  }
-};
-
-// 从标记点击显示车辆信息窗口
-const showVehicleInfoWindowFromMarker = (assignment, vehicleDetail, positionOverride = null) => {
-  if (!map) return;
-
-  // 获取车辆当前状态（从状态管理器）
-  const currentStatus = vehicleStatusManager.value?.getVehicleStatus(assignment.vehicleId)
-      || assignment.vehicleStatus
-      || 'ORDER_DRIVING';
-
-  const statusText = statusMap[currentStatus]?.text || currentStatus;
-  const statusColor = statusMap[currentStatus]?.color || '#ccc';
-
-  // 获取车辆详细信息（从状态管理器）
-  const vehicleInfo = vehicleStatusManager.value?.getVehicleInfo(assignment.vehicleId)
-      || assignment;
-
-  // 构建信息窗口内容
-  let content = `
-    <div style="padding: 12px; min-width: 320px; color: #000;">
-      <div style="display: flex; align-items: center; margin-bottom: 10px;">
-        <div style="width: 32px; height: 32px; border-radius: 50%; background-color: ${statusColor}; display: flex; align-items: center; justify-content: center; margin-right: 10px; color: #fff; font-size: 18px;">
-          ${currentStatus === 'TRANSPORT_DRIVING' ? '🚚' :
-      currentStatus === 'ORDER_DRIVING' ? '🚗' :
-          currentStatus === 'LOADING' ? '⏳' :
-              currentStatus === 'UNLOADING' ? '📦' : '🚙'}
-        </div>
-        <div>
-          <h3 style="margin: 0; color: #000; font-size: 16px;">${assignment.licensePlate || '未知车辆'}</h3>
-          <p style="margin: 2px 0 0 0; color: #606266; font-size: 12px;">车辆ID: ${assignment.vehicleId}</p>
-        </div>
-      </div>
-  `;
-
-  // 状态信息
-  content += `
-    <div style="margin-bottom: 12px;">
-      <div style="display: flex; align-items: center; margin-bottom: 4px;">
-        <div style="width: 8px; height: 8px; border-radius: 50%; background-color: ${statusColor}; margin-right: 6px;"></div>
-        <strong>状态:</strong> ${statusText}
-      </div>
-      ${vehicleInfo.actionDescription ? `<p style="margin: 4px 0; color: #000;"><strong>当前动作:</strong> ${vehicleInfo.actionDescription}</p>` : ''}
-      <p style="margin: 4px 0; color: #000;"><strong>任务状态:</strong> ${assignment.status || 'ASSIGNED'}</p>
-    </div>
-  `;
-
-  // 任务信息
-  content += `
-    <div style="margin-bottom: 12px; padding: 8px; background-color: #f8f9fa; border-radius: 4px;">
-      <p style="margin: 4px 0; color: #000; font-weight: bold;">运输任务详情</p>
-      <p style="margin: 2px 0; color: #606266; font-size: 12px;"><strong>Assignment ID:</strong> ${assignment.assignmentId}</p>
-      <p style="margin: 2px 0; color: #606266; font-size: 12px;"><strong>路线:</strong> ${assignment.routeName || '未命名路线'}</p>
-      <p style="margin: 2px 0; color: #606266; font-size: 12px;"><strong>装货点:</strong> ${assignment.startPOIName || '未知'}</p>
-      <p style="margin: 2px 0; color: #606266; font-size: 12px;"><strong>卸货点:</strong> ${assignment.endPOIName || '未知'}</p>
-      <p style="margin: 2px 0; color: #606266; font-size: 12px;"><strong>货物:</strong> ${assignment.goodsName || '未知'} (${assignment.quantity || 0}件)</p>
-    </div>
-  `;
-
-  if (assignment.vrp === true && Array.isArray(assignment.nodes) && assignment.nodes.length > 0) {
-    const progress = vehicleInfo.vrpProgress || assignment.vrpProgress || {};
-    const currentStageIndex = Number.isFinite(Number(progress.currentStageIndex))
-        ? Number(progress.currentStageIndex)
-        : 0;
-    const totalNodes = assignment.nodes.length;
-    const nextNode = progress.nextNode || assignment.nodes[Math.min(currentStageIndex, totalNodes - 1)] || null;
-    const nodeRows = assignment.nodes.map((node, index) => {
-      const isDone = index < currentStageIndex;
-      const isCurrent = index === currentStageIndex;
-      const rowColor = isCurrent ? '#ecf5ff' : isDone ? '#f0f9eb' : '#fff';
-      const stateText = isCurrent ? '当前' : isDone ? '已完成' : '待执行';
-      const actionText = node.actionType === 'LOAD' ? '装' : '卸';
-      return `
-        <div style="display: grid; grid-template-columns: 36px 42px 1fr 72px 72px; gap: 4px; align-items: center; padding: 4px; background: ${rowColor}; border-bottom: 1px solid #ebeef5; font-size: 11px;">
-          <span>#${index + 1}</span>
-          <span>${actionText}/${stateText}</span>
-          <span title="${node.poiName || ''}">${node.poiName || '未知'}</span>
-          <span>${formatDelta(node.weightDelta, 't')}</span>
-          <span>${formatDelta(node.volumeDelta, 'm³')}</span>
-        </div>
-      `;
-    }).join('');
-
-    content += `
-      <div style="margin-bottom: 12px; padding: 8px; background-color: #fff7e6; border-radius: 4px;">
-        <p style="margin: 4px 0; color: #000; font-weight: bold;">多运单进度</p>
-        <p style="margin: 2px 0; color: #606266; font-size: 12px;"><strong>当前节点:</strong> ${Math.min(currentStageIndex + 1, totalNodes)} / ${totalNodes}</p>
-        <p style="margin: 2px 0; color: #606266; font-size: 12px;"><strong>车上数量:</strong> ${progress.carriedCount || 0}</p>
-        <p style="margin: 2px 0; color: #606266; font-size: 12px;"><strong>下一节点:</strong> ${nextNode ? `${nextNode.actionType === 'LOAD' ? '装货' : '卸货'} - ${nextNode.poiName || '未知'}` : '无'}</p>
-        <div style="margin-top: 6px; border: 1px solid #ebeef5; border-radius: 4px; overflow: hidden;">
-          ${nodeRows}
-        </div>
-      </div>
-    `;
-  }
-
-  // 载重信息
-  if (vehicleInfo.currentLoad !== undefined && vehicleInfo.maxLoadCapacity !== undefined) {
-    const loadPercentage = vehicleInfo.maxLoadCapacity > 0 ?
-        Math.min(100, (vehicleInfo.currentLoad / vehicleInfo.maxLoadCapacity) * 100) : 0;
-
-    const loadColor = loadPercentage >= 70 ? '#67c23a' :
-        loadPercentage >= 30 ? '#e6a23c' : '#f56c6c';
-
-    content += `
-      <div style="margin-bottom: 10px;">
-        <div style="display: flex; justify-content: space-between; margin-bottom: 4px;">
-          <span><strong>载重:</strong> ${vehicleInfo.currentLoad.toFixed(1)} / ${vehicleInfo.maxLoadCapacity.toFixed(1)} 吨</span>
-          <span style="color: ${loadColor}; font-weight: bold;">${loadPercentage.toFixed(1)}%</span>
-        </div>
-        <div style="height: 6px; background-color: #ebeef5; border-radius: 3px; overflow: hidden;">
-          <div style="width: ${loadPercentage}%; height: 100%; background-color: ${loadColor};"></div>
-        </div>
-      </div>
-    `;
-  }
-
-  // 载容信息
-  if (vehicleInfo.currentVolume !== undefined && vehicleInfo.maxVolumeCapacity !== undefined) {
-    const volumePercentage = vehicleInfo.maxVolumeCapacity > 0 ?
-        Math.min(100, (vehicleInfo.currentVolume / vehicleInfo.maxVolumeCapacity) * 100) : 0;
-
-    const volumeColor = volumePercentage >= 70 ? '#409eff' :
-        volumePercentage >= 30 ? '#e6a23c' : '#f56c6c';
-
-    content += `
-      <div style="margin-bottom: 10px;">
-        <div style="display: flex; justify-content: space-between; margin-bottom: 4px;">
-          <span><strong>载容:</strong> ${vehicleInfo.currentVolume.toFixed(1)} / ${vehicleInfo.maxVolumeCapacity.toFixed(1)} m³</span>
-          <span style="color: ${volumeColor}; font-weight: bold;">${volumePercentage.toFixed(1)}%</span>
-        </div>
-        <div style="height: 6px; background-color: #ebeef5; border-radius: 3px; overflow: hidden;">
-          <div style="width: ${volumePercentage}%; height: 100%; background-color: ${volumeColor};"></div>
-        </div>
-      </div>
-    `;
-  }
-
-  // 车辆详细信息
-  if (vehicleDetail) {
-    content += `
-      <div style="margin-top: 12px; padding-top: 8px; border-top: 1px solid #eee;">
-        <p style="margin: 4px 0; color: #000; font-weight: bold;">车辆详情</p>
-        <p style="margin: 2px 0; color: #606266; font-size: 12px;"><strong>车型:</strong> ${vehicleDetail.brand || '未知'} ${vehicleDetail.modelType || ''}</p>
-        <p style="margin: 2px 0; color: #606266; font-size: 12px;"><strong>车辆类型:</strong> ${vehicleDetail.vehicleType || '未知'}</p>
-        <p style="margin: 2px 0; color: #606266; font-size: 12px;"><strong>载重能力:</strong> ${vehicleDetail.maxLoadCapacity || 0} 吨</p>
-        ${vehicleDetail.driverName ? `<p style="margin: 2px 0; color: #606266; font-size: 12px;"><strong>驾驶员:</strong> ${vehicleDetail.driverName}</p>` : ''}
-      </div>
-    `;
-  }
-
-  content += `</div>`;
-
-  // 计算信息窗口位置
-  const normalizedOverride = normalizeMapPosition(positionOverride);
-  const position = normalizedOverride ||
-      (assignment.vehicleStartLng && assignment.vehicleStartLat ?
-      [assignment.vehicleStartLng, assignment.vehicleStartLat] :
-      [assignment.startLng, assignment.startLat]);
-
-  if (position[0] && position[1]) {
-    const infoWindow = new AMapLib.InfoWindow({
-      content: content,
-      offset: new AMapLib.Pixel(0, -40)
-    });
-
-    infoWindow.open(map, position);
-  }
+  await openVehicleFloatingInfo(assignment, { assignment });
 };
 
 // 定期检查并清理已完成的Assignment
@@ -8548,6 +8528,14 @@ onUnmounted(() => {
 </script>
 
 <style scoped>
+.monitor-driver {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px;
+  margin-top: 5px; font-size: 12px; color: #475569; overflow-wrap: anywhere;
+}
+.driver-condition-row {
+  display: flex; align-items: center; justify-content: space-between;
+  margin-top: 10px; font-size: 13px; color: #59677b;
+}
 .route-recovery-notice { position: absolute; z-index: 600; top: 12px; left: 50%; transform: translateX(-50%); padding: 8px 12px; border-radius: 6px; background: #fff7e6; color: #8a5a00; box-shadow: 0 2px 10px rgba(0,0,0,.15); font-size: 12px; }
 .evaluation-overview-trigger {
   position: absolute;
@@ -9168,6 +9156,19 @@ onUnmounted(() => {
 .vehicle-floating-event:focus-visible {
   background: #fff1f1;
   border-color: #a92828;
+}
+
+.service-preset {
+  display: grid;
+  justify-items: start;
+  gap: 6px;
+  margin-top: 12px;
+  padding: 12px;
+  border-radius: 8px;
+  background: #fff4e6;
+  color: #85410b;
+  font-size: 13px;
+  overflow-wrap: anywhere;
 }
 
 .vehicle-event-dialog {

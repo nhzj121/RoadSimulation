@@ -63,6 +63,10 @@ export interface VehicleInfo {
     driverId?: number;
     driverName?: string;
     driverStatus?: string;
+    driverCondition?: {
+        state: 'ENERGETIC' | 'NORMAL' | 'TIRED' | 'EXHAUSTED' | 'RESTING';
+        restUntil?: string | null;
+    };
     driverPreferenceText?: string;
 
     // 当前任务信息

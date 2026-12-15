@@ -55,6 +55,7 @@ public class TransportMonitorService {
     @Autowired private DrivingProgressService drivingProgressService;
     @Autowired private org.example.roadsimulation.repository.AssignmentLegRepository assignmentLegRepository;
     @Autowired private org.example.roadsimulation.core.SimulationContext clock;
+    @Autowired private DriverConditionService driverConditions;
 
     @Transactional(readOnly = true)
     public TransportMonitorDTO getActiveMonitor() {
@@ -145,6 +146,17 @@ public class TransportMonitorService {
                         vehicle.getId(),
                         ignored -> buildVehicleDTO(vehicle, assignment)
                 );
+                // 活跃运单也会包含已完成的旧任务。司机和路段必须取自当前在执行的任务。
+                if (assignment.isInProgress() && assignmentDTO.getDriverCondition() != null) {
+                    if (!assignment.getId().equals(vehicleDTO.getAssignmentId())) {
+                        var current = buildVehicleDTO(vehicle, assignment);
+                        current.setAssignmentIds(vehicleDTO.getAssignmentIds());
+                        current.setShipmentIds(vehicleDTO.getShipmentIds());
+                        vehicleMap.put(vehicle.getId(), current);
+                        vehicleDTO = current;
+                    }
+                    vehicleDTO.setDriverCondition(assignmentDTO.getDriverCondition());
+                }
                 addUnique(vehicleDTO.getAssignmentIds(), assignment.getId());
                 for (Long shipmentId : assignmentDTO.getShipmentIds()) {
                     addUnique(vehicleDTO.getShipmentIds(), shipmentId);
@@ -175,10 +187,12 @@ public class TransportMonitorService {
             dto.getVehicles().forEach(this::projectAuthoritativeProgress);
         } else if (drivingProgressService != null && drivingProgressService.enabled()) dto.getVehicles().forEach(vehicle -> {
             var p = drivingProgressService.latest(vehicle.getVehicleId());
-            vehicle.setAssignmentId(vehicle.getAssignmentIds().isEmpty() ? null : vehicle.getAssignmentIds().get(0));
+            if (vehicle.getDriverCondition() == null) {
+                vehicle.setAssignmentId(vehicle.getAssignmentIds().isEmpty() ? null : vehicle.getAssignmentIds().get(0));
+            }
             // A repair may reach its planned end before the next state-machine tick observes it.
             // Until BREAKDOWN is actually cleared, the displayed vehicle must remain stopped.
-            vehicle.setEffectiveSpeedFactor(Set.of("BREAKDOWN","SCRAPPED","RESERVED_REPLACEMENT").contains(vehicle.getStatus()) ? 0.0
+            vehicle.setEffectiveSpeedFactor(isResting(vehicle) || Set.of("BREAKDOWN","SCRAPPED","RESERVED_REPLACEMENT").contains(vehicle.getStatus()) ? 0.0
                     : drivingProgressService.effectiveFactor(vehicle.getVehicleId(), drivingProgressService.now()));
             if (p != null && java.util.Objects.equals(p.getAssignmentId(), vehicle.getAssignmentId())) {
                 vehicle.setDrivingPhaseKey(p.getPhaseKey()); vehicle.setDrivingStatus(p.getDrivingStatus().name());
@@ -200,6 +214,11 @@ public class TransportMonitorService {
         return dto;
     }
 
+    private boolean isResting(TransportMonitorDTO.VehicleMonitorDTO vehicle) {
+        return vehicle.getDriverCondition() != null
+                && vehicle.getDriverCondition().state() == DriverConditionService.Condition.RESTING;
+    }
+
     private void projectAuthoritativeProgress(TransportMonitorDTO.VehicleMonitorDTO dto) {
         if(dto.getAssignmentId()==null) return;
         Assignment assignment=assignmentRepository.findById(dto.getAssignmentId()).orElse(null);
@@ -219,7 +238,7 @@ public class TransportMonitorService {
         boolean complete=leg.getProgressStatus()==org.example.roadsimulation.entity.AssignmentLeg.ProgressStatus.COMPLETED;
         double progress=distance>0?leg.getExecutedDistanceMeters()/distance:seconds>0?leg.getExecutedDrivingSeconds()/(double)seconds:complete?1:0;
         progress=Math.max(0,Math.min(1,progress));
-        double factor=driving?weatherEnvironmentService.at(clock.getCurrentSimTime()).speedFactor():0;
+        double factor=driving && !isResting(dto) ? weatherEnvironmentService.at(clock.getCurrentSimTime()).speedFactor():0;
         var event=dto.getActiveEvent();
         if(driving && event!=null && event.getSpeedFactor()!=null) factor*=event.getSpeedFactor();
         dto.setDrivingPhaseKey("master:"+assignment.getId()+":"+leg.getSequenceIndex());
@@ -290,6 +309,7 @@ public class TransportMonitorService {
             dto.setDriverId(driver.getId());
             dto.setDriverName(driver.getDriverName());
             dto.setDriverStatus(driver.getCurrentStatus() != null ? driver.getCurrentStatus().name() : null);
+            if (driverConditions != null) dto.setDriverCondition(driverConditions.snapshot(assignment));
         }
 
         Route route = assignment.getRoute();
@@ -337,6 +357,7 @@ public class TransportMonitorService {
         if (driver != null) {
             dto.setDriverName(driver.getDriverName());
             dto.setDriverStatus(driver.getCurrentStatus() != null ? driver.getCurrentStatus().name() : null);
+            if (driverConditions != null) dto.setDriverCondition(driverConditions.snapshot(assignment));
         } else {
             dto.setDriverName(vehicle.getDriverName());
         }

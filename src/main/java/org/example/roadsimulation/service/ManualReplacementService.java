@@ -62,6 +62,8 @@ public class ManualReplacementService {
     private final DrivingProgressService driving;
     private final RandomEventProperties properties;
     private final EntityManager entityManager;
+    @org.springframework.beans.factory.annotation.Autowired
+    private DriverConditionService driverConditions;
 
     public ManualReplacementService(ManualReplacementStore store, SimulationContext clock, SimulationModeGuard mode,
             VehicleRepository vehicles, AssignmentRepository assignments, TransportRandomEventRepository events,
@@ -123,6 +125,9 @@ public class ManualReplacementService {
             conflict("该车已经预留、报废或存在活动事件");
         }
         Assignment task = lockedAssignment(input.assignmentId());
+        if (driverConditions != null && driverConditions.resting(task, clock.getCurrentSimTime())) {
+            conflict("司机正在停车休息");
+        }
         if (!ownedBy(task, original.getId()) || (task.getStatus() != Assignment.AssignmentStatus.COMPLETED
                 && !executing(task))) {
             conflict("原任务已换车或终止");

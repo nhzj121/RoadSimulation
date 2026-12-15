@@ -1,5 +1,11 @@
 <template>
-  <section v-if="vehicle && (weather?.runId || event?.displayOnly)" class="vehicle-impact" aria-label="车辆行驶影响">
+  <section v-if="event?.serviceStop" class="vehicle-impact service-delay" aria-label="装卸作业延误">
+    <strong>{{ event.eventTypeText }}</strong>
+    <div>作业地点：{{ event.serviceStop.poiName }}</div>
+    <div>剩余延误 {{ displayEventDuration(event.remainingSeconds) }}（播放时间）</div>
+    <small>延误解除后自动恢复{{ event.serviceStop.action === 'LOAD' ? '装货' : '卸货' }}。</small>
+  </section>
+  <section v-else-if="vehicle && (weather?.runId || event?.displayOnly)" class="vehicle-impact" aria-label="车辆行驶影响">
     <strong>车辆为什么变慢？</strong>
     <div v-if="weather?.runId">天气：{{ names[weather.weatherType] || weather.weatherType }} ×{{ factor(weather.speedFactor) }}</div>
     <div v-if="event?.eventType === 'TRAFFIC_CONGESTION'">单车拥堵：×{{ factor(event.speedFactor) }}</div>
@@ -36,4 +42,5 @@ const time = value => value ? String(value).replace('T', ' ').slice(0, 19) : '�
 .vehicle-impact small { color: #596779; line-height: 1.6; }
 .vehicle-impact progress { width: 100%; accent-color: #409eff; }
 .impact-stopped { color: #b42318; font-weight: 600; }
+.service-delay { background: #fff4e6; color: #85410b; }
 </style>

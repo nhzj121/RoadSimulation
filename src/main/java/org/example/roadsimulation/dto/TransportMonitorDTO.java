@@ -1,6 +1,8 @@
 package org.example.roadsimulation.dto;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import lombok.Data;
+import org.example.roadsimulation.service.DriverConditionService;
 
 import java.time.LocalDateTime;
 import java.util.ArrayList;
@@ -55,6 +57,8 @@ public class TransportMonitorDTO {
         private Long driverId;
         private String driverName;
         private String driverStatus;
+        @JsonInclude(JsonInclude.Include.NON_NULL)
+        private DriverConditionService.Snapshot driverCondition;
         private String routeName;
         private Long startPOIId;
         private String startPOIName;
@@ -98,6 +102,8 @@ public class TransportMonitorDTO {
         private String statusText;
         private String driverName;
         private String driverStatus;
+        @JsonInclude(JsonInclude.Include.NON_NULL)
+        private DriverConditionService.Snapshot driverCondition;
         private Double currentLoad;
         private Double maxLoadCapacity;
         private Double currentVolume;
