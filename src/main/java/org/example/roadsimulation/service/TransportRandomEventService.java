@@ -28,6 +28,8 @@ import java.util.Objects;
 
 @Service
 public class TransportRandomEventService {
+    @org.springframework.beans.factory.annotation.Autowired
+    private DriverConditionService driverConditions;
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private org.example.roadsimulation.sandbox.optimization.PlanExecutionRuntime planExecution;
     @org.springframework.beans.factory.annotation.Autowired(required = false)
@@ -146,6 +148,9 @@ public class TransportRandomEventService {
                 .orElseThrow(() -> new IllegalArgumentException("vehicle has no active assignment: " + vehicleId));
         if(assignment.getStatus()!=Assignment.AssignmentStatus.ASSIGNED&&assignment.getStatus()!=Assignment.AssignmentStatus.IN_PROGRESS)
             throw new IllegalStateException("assignment is not active: "+assignment.getStatus());
+        if (driverConditions != null && driverConditions.resting(assignment, simNow)) {
+            throw new IllegalStateException("司机正在停车休息");
+        }
         if (!isDriving(vehicle)) {
             throw new IllegalStateException("vehicle is not in a driving state: " + vehicle.getCurrentStatus());
         }
@@ -285,6 +290,7 @@ public class TransportRandomEventService {
     private boolean authoritativeMode(){return frozenConfiguration()!=null;}
 
     private void tryAutoTrigger(Assignment assignment,LocalDateTime simNow,int minutesPerLoop,int loopCount){
+        if (driverConditions != null && driverConditions.resting(assignment, simNow)) return;
         Long vehicleId=assignment.getAssignedVehicle().getId();
         Vehicle vehicle=vehicleRepository.findByIdForUpdate(vehicleId).orElse(null);
         if(!isDriving(vehicle)||eventRepository.findFirstByVehicleIdAndStatus(vehicleId,

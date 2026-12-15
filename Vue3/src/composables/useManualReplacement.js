@@ -234,6 +234,7 @@ export function useManualReplacement({ http, enabled, running, speed, render, ow
           advance(entry, 'arrived')
         }
       } else if (AFTER_ARRIVAL.has(row.phase)) {
+        if (row.phase === 'HANDED_OFF' && overlay.driverResting?.(row)) continue
         const transferSeconds = entry.cache.snapshot.loaded ? 3 : 0.75
         if (playback.transfer < transferSeconds) {
           overlay.transfer(entry.cache.snapshot.position, row, entry.cache.snapshot.loaded)

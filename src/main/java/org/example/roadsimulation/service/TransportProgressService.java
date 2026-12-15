@@ -51,6 +51,7 @@ public class TransportProgressService {
     private WeatherEnvironmentService weatherEnvironmentService;
     private org.example.roadsimulation.repository.TransportRandomEventRepository transportRandomEventRepository;
     private DriverResourceService driverResources;
+    @Autowired private DriverConditionService driverConditions;
     private org.example.roadsimulation.repository.TransportExecutionSegmentRepository executionSegments;
 
     @Autowired
@@ -319,6 +320,12 @@ public class TransportProgressService {
             );
         }
 
+        // 休息覆盖一个完整仿真窗口。保持任务、路段及载荷，不产生行驶或能耗增量。
+        if (driverConditions != null && driverConditions.resting(assignment, tick.tickStart())) {
+            return result(assignment, leg, tick, TransportProgressResult.Outcome.WAITING_FOR_DRIVING_STATE,
+                    0L, tick.availableSeconds(), false, false);
+        }
+
         if (leg.getProgressStatus() == AssignmentLeg.ProgressStatus.PENDING
                 && leg.getLoadState() == AssignmentLeg.LoadState.LOADED) {
             // Phase 4：载货路段第一次真正行驶时，由后端把货物从 LOADED 推进到 IN_TRANSIT。
@@ -329,6 +336,7 @@ public class TransportProgressService {
             );
         }
 
+        long previousDrivingSeconds = leg.getExecutedDrivingSeconds();
         TransportProgressResult result = advanceCurrentLeg(assignment, legs, leg, tick, travelTimeFactor);
         // Phase 4：显式 save 保留清晰写入边界；@Version 拒绝重复请求的静默覆盖。
         assignmentLegRepository.save(leg);
@@ -343,6 +351,10 @@ public class TransportProgressService {
                     result.allLegsCompleted(),
                     "Phase7D TransportProgressService"
             );
+        }
+        if (driverConditions != null) {
+            driverConditions.onProgress(assignment, leg, tick,
+                    leg.getExecutedDrivingSeconds() - previousDrivingSeconds, result.legCompleted());
         }
         return result;
     }

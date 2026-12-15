@@ -3,8 +3,8 @@
     <template #header>
       <div class="event-card-header">
         <span>随机运输事件</span>
-        <ElTag v-if="activeEvents.length || displayEvents.length" type="danger" size="small">
-          活跃 {{ activeEvents.length + displayEvents.length }}
+        <ElTag v-if="activeCount" type="danger" size="small">
+          活跃 {{ activeCount }}
         </ElTag>
       </div>
     </template>
@@ -58,6 +58,14 @@
       </div>
     </div>
 
+    <div v-if="pendingEvents.length" class="active-event-list" aria-label="下一站作业预设">
+      <div v-for="event in pendingEvents" :key="event.eventId" class="active-event-item service-preset">
+        <strong>已预设 · {{ event.eventTypeText }}</strong>
+        <ElButton size="small" @click="emit('cancel-preset', event)">取消预设</ElButton>
+        <small>{{ event.licensePlate }} · 下一站 {{ event.serviceStop.poiName }}</small>
+        <small>到站后延误 {{ event.durationSeconds / 60 }} 分钟（播放时间）</small>
+      </div>
+    </div>
     <div v-if="activeEvents.length" class="active-event-list">
       <div v-for="event in activeEvents" :key="event.eventId" class="active-event-item">
         <strong>{{ event.eventTypeText }}</strong>
@@ -70,10 +78,20 @@
       <div v-for="event in displayEvents" :key="event.eventId" class="active-event-item">
         <strong>手动{{ event.eventTypeText }}</strong>
         <span>{{ event.licensePlate || `车辆${event.vehicleId}` }}</span>
+        <small v-if="event.serviceStop" class="service-stop">{{ event.serviceStop.poiName }}</small>
         <small>剩余 {{ displayEventDuration(event.remainingSeconds) }}（播放时间）</small>
       </div>
     </div>
-    <div v-if="!activeEvents.length && !displayEvents.length" class="event-empty">当前无活跃事件</div>
+    <div v-if="replacementEvents.length" class="active-event-list">
+      <div v-for="event in replacementEvents" :key="event.eventId" class="active-event-item replacement-event">
+        <strong>手动故障 · 需要换车</strong>
+        <span>{{ event.stage }}</span>
+        <small>故障车辆　{{ event.licensePlate }}</small>
+        <small>接替车辆　{{ event.spare || '待分配' }}</small>
+        <small v-if="event.error" class="replacement-error">{{ event.error }}</small>
+      </div>
+    </div>
+    <div v-if="!activeCount" class="event-empty">当前无活跃事件</div>
     <div v-if="recentEvents.length" class="recent-event-list" aria-label="最近故障结果">
       <strong>最近故障结果</strong>
       <div v-for="event in recentEvents" :key="event.eventId" class="recent-event-item">
@@ -85,15 +103,16 @@
     <div v-if="displayHistory.length" class="recent-event-list" aria-label="本次会话手动事件">
       <strong>本次会话手动事件</strong>
       <div v-for="event in displayHistory" :key="event.eventId" class="recent-event-item">
-        <span>{{ event.licensePlate || `车辆${event.vehicleId}` }}</span>
-        <small>{{ event.eventTypeText }} · {{ event.reason === 'ELAPSED' ? '已结束' : '随任务结束' }}</small>
+        <span>{{ event.licensePlate || `车辆${event.vehicleId}` }}<template v-if="event.spare"> → {{ event.spare }}</template></span>
+        <small>{{ event.eventTypeText }} · {{ event.result || (event.reason === 'ELAPSED' ? '已结束' : '随任务结束') }}</small>
+        <small v-if="event.serviceStop">{{ event.serviceStop.poiName }} · 已延误 {{ displayEventDuration(event.elapsedSeconds) }}</small>
       </div>
     </div>
   </ElCard>
 </template>
 
 <script setup>
-import { onMounted, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { ElButton, ElCard, ElInputNumber, ElMessage, ElOption, ElSelect, ElTag } from 'element-plus'
 import { randomEventApi } from '../api/randomEventApi'
 import { activeEventSignature, createEventHistoryTransitionHandler, describeBreakdown, recentBreakdownRows, validateRandomEventInput } from '../utils/breakdownPresentation'
@@ -104,11 +123,13 @@ const props = defineProps({
   vehicles: { type: Array, default: () => [] },
   activeEvents: { type: Array, default: () => [] },
   displayEvents: { type: Array, default: () => [] },
+  pendingEvents: { type: Array, default: () => [] },
+  replacementEvents: { type: Array, default: () => [] },
   displayHistory: { type: Array, default: () => [] },
   disabled: { type: Boolean, default: false },
   readOnly: { type: Boolean, default: false }
 })
-const emit = defineEmits(['triggered'])
+const emit = defineEmits(['triggered', 'cancel-preset'])
 
 const vehicleId = ref(null)
 const durationMinutes = ref(60)
@@ -117,10 +138,17 @@ const rescueWaitMinutes = ref(30)
 const repairMinutes = ref(60)
 const replacementWaitMinutes = ref(60)
 const submitting = ref(false)
-const recentEvents = ref([])
+const activeCount = computed(() => props.activeEvents.length + props.displayEvents.length + props.replacementEvents.length)
+const recordedBreakdowns = ref([])
+const recentEvents = computed(() => {
+  // The backend may resolve a breakdown at handoff, before visual playback finishes.
+  const manualIds = new Set([...props.replacementEvents, ...props.displayHistory]
+    .filter(event => event.replacement).map(event => String(event.eventId)))
+  return recordedBreakdowns.value.filter(event => !manualIds.has(String(event.eventId))).slice(0, 5)
+})
 
 const refreshHistory = async () => {
-  recentEvents.value = recentBreakdownRows(await randomEventApi.getHistory(20)).slice(0, 5)
+  recordedBreakdowns.value = recentBreakdownRows(await randomEventApi.getHistory(20))
 }
 onMounted(() => refreshHistory().catch(() => {}))
 const handleActiveEventTransition = createEventHistoryTransitionHandler(() => refreshHistory().catch(() => {}))
@@ -202,11 +230,12 @@ const formatDelay = (seconds) => {
   display: grid;
   gap: 8px;
 }
-.recent-event-list { margin-top: 12px; display: grid; gap: 6px; padding-top: 10px; border-top: 1px solid #ebeef5; font-size: 12px; }
+.recent-event-list { color: #303133; margin-top: 12px; display: grid; gap: 6px; padding-top: 10px; border-top: 1px solid #ebeef5; font-size: 12px; }
 .recent-event-item { display: grid; gap: 2px; padding: 7px; border-radius: 6px; background: #f5f7fa; }
 .recent-event-item small { color: #606266; }
 
 .active-event-item {
+  color: #303133;
   padding: 8px;
   border-radius: 6px;
   background: #fff4e6;
@@ -215,8 +244,14 @@ const formatDelay = (seconds) => {
 }
 
 .active-event-item small {
-  color: #909399;
+  color: #606266;
 }
+.service-preset { gap: 5px; background: #eef5ff; color: #194b82; }
+.service-preset small, .service-stop { flex-basis: 100%; overflow-wrap: anywhere; }
+
+.replacement-event { background: #fff1f0; gap: 5px 8px; overflow-wrap: anywhere; }
+.replacement-event strong, .replacement-event .replacement-error { color: #ac3030; }
+.replacement-event small { flex-basis: 100%; }
 
 .event-empty {
   margin-top: 10px;
