@@ -1,6 +1,8 @@
 package org.example.roadsimulation.core;
 
 import org.springframework.stereotype.Component;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.ApplicationEventPublisher;
 
 import java.time.Duration;
 import java.time.LocalDateTime;
@@ -26,6 +28,13 @@ import java.util.UUID;
  */
 @Component
 public class SimulationContext {
+    public record TimeChanged(String runId, LocalDateTime time) {}
+
+    @Autowired private ApplicationEventPublisher events;
+
+    private void notifyTimeChanged() {
+        if (events != null) events.publishEvent(new TimeChanged(simulationRunId, getCurrentSimTime()));
+    }
 
     /**
      * 仿真起始时间（固定值）
@@ -100,6 +109,7 @@ public class SimulationContext {
      */
     public void incrementLoop() {
         loopCount++;
+        notifyTimeChanged();
     }
 
     /**
@@ -109,6 +119,7 @@ public class SimulationContext {
         loopCount = 0;
         isRunning = false;
         simulationRunId = null;
+        notifyTimeChanged();
     }
 
     /** 暂停后恢复沿用原标识；只有 reset 后的下一次启动才生成新标识。 */
@@ -229,6 +240,7 @@ public class SimulationContext {
         int loopsToAdd = minutes / getMinutesPerLoop();
         if (loopsToAdd > 0) {
             loopCount += loopsToAdd;
+            notifyTimeChanged();
         }
     }
 

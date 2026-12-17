@@ -261,7 +261,7 @@
             <VehicleImpactDetails :vehicle="floatingVehicleImpactDisplay" :weather="monitorWeather" />
             <VehicleWorkspaceDetail
                 :status="floatingVehicleLiveStatus" :loading="floatingVehicleInfo.loading"
-                :action="isDriverResting(floatingDriver) ? '停车休息中' : floatingVehicleDisplayInfo.actionDescription"
+                :action="restIsPrimary(floatingDriver, floatingVehicleLiveDisplay.currentStatus) ? '停车休息中' : floatingVehicleDisplayInfo.actionDescription"
                 :task="[
                   { label: 'Assignment', value: floatingVehicleDisplayAssignment.assignmentId || '-' },
                   { label: 'Driver', value: floatingVehicleDriverText },
@@ -277,7 +277,7 @@
                 ]"
             >
             <div v-if="floatingDriver.driverCondition" class="driver-condition-row">
-              驾驶状态 <DriverCondition :condition="floatingDriver.driverCondition" :previous="floatingDriver.previousCondition" />
+              驾驶状态 <DriverCondition detailed :condition="floatingDriver.driverCondition" :previous="floatingDriver.previousCondition" />
             </div>
             <div
                 v-if="floatingVehicleVrpRows.length > 0"
@@ -404,10 +404,10 @@
                   <div class="vehicle-monitor-main">
                     <div class="vehicle-monitor-title">
                       <span class="vehicle-id">{{ v.licensePlate }}</span>
-                      <span class="vehicle-status-text">{{ isDriverResting(v) ? '停车休息' : statusMap[v.status]?.text || v.status || '未知' }}</span>
+                      <span class="vehicle-status-text">{{ restIsPrimary(v, v.status) ? '停车休息' : statusMap[v.status]?.text || v.status || '未知' }}</span>
                     </div>
                     <div class="vehicle-monitor-desc">
-                      {{ isDriverResting(v) ? v.currentAssignment : v.actionDescription || v.currentAssignment || '暂无任务信息' }}
+                      {{ v.actionDescription || v.currentAssignment || '暂无任务信息' }}
                     </div>
                     <div class="monitor-driver">
                       <span>{{ driverLabel(v, driverStatusMap) }}</span>
@@ -474,7 +474,7 @@
                 >
                   <div class="transport-item-title">
                     <span class="transport-main-text">任务 {{ assignment.assignmentId }}</span>
-                    <span class="transport-status">{{ isDriverResting(assignment) ? '停车休息' : assignment.displayStatusText || assignment.statusText || assignment.status || '未知' }}</span>
+                    <span class="transport-status">{{ restIsPrimary(assignment, assignment.displayVehicleStatus) ? '停车休息' : assignment.displayStatusText || assignment.statusText || assignment.status || '未知' }}</span>
                   </div>
                   <div class="transport-item-desc">
                     {{ assignment.startPOIName || '未知起点' }} → {{ assignment.endPOIName || '未知终点' }}
@@ -1171,7 +1171,8 @@ import { beginNavigationOperation, navigationState, setLocalOrdinaryNavigation, 
 import VehicleImpactDetails from './VehicleImpactDetails.vue';
 import VehicleWorkspaceDetail from './VehicleWorkspaceDetail.vue';
 import DriverCondition from './DriverCondition.vue';
-import { currentDriver, displayDriver, driverLabel, driverSnapshots, isDriverResting, setRestBadge } from '../utils/driverCondition';
+import { currentDriver, displayDriver, driverLabel, driverSnapshots, isDriverResting, setRestBadge, withPlayedCondition } from '../utils/driverCondition';
+import { useDriverBehaviorPlayback } from '../composables/useDriverBehaviorPlayback';
 import { useRouter } from 'vue-router';
 import { useVehicleArrivalMonitor } from '@/composables/useVehicleArrivalMonitor';
 import { poiManagerApi } from "../api/poiManagerApi";
@@ -4116,6 +4117,7 @@ class VehicleAnimation {
     this.eventSpeedFactor = 1;
     this.activeRandomEvent = null;
     this.driverResting = false;
+    this.playingRest = false;
     this.drivingSnapshot = null;
     this.replacementRecoveryMode = Boolean(routeData.replacementRecovery || assignment.replacementRecovery);
     this.replacementRecoveryInitialized = false;
@@ -4462,18 +4464,52 @@ class VehicleAnimation {
   advanceAnimationTime(realSeconds) {
     if (this.replacementDisplayFrozen || this.servicing) return;
     const playbackSeconds = Math.max(0, realSeconds * this.speedFactor);
-    let drivingSeconds = playbackSeconds;
+    const event = this.displayEvent;
+    const affected = event?.status === 'ACTIVE'
+        ? Math.min(playbackSeconds, Math.max(0, event.durationSeconds - event.elapsedSeconds)) : 0;
     if (this.displayEvent) {
       const before = this.displayEvent.remainingSeconds;
-      drivingSeconds = advanceDisplayEvent(this.displayEvent, playbackSeconds);
+      advanceDisplayEvent(this.displayEvent, playbackSeconds);
       if (this.displayEvent.remainingSeconds === 0) this.finishDisplayEvent();
       else if (before !== this.displayEvent.remainingSeconds) this.notifyDisplayEvent?.({ ...this.displayEvent });
     }
     // 作业延误只消耗播放时间。天气和道路速度均不参与倒计时。
-    if (this.delayedService || this.driverResting) return;
-    if (!this._isBackendReplacementStopped()) {
-      this.animationTime += drivingSeconds * this.environmentSpeedFactor * this.eventSpeedFactor;
+    if (this.delayedService || this._isBackendReplacementStopped()) return;
+    // 本帧内拥堵或维修到期时，分别结算前后两段播放时间。
+    if (affected > 0) this.advanceDriverFrame(affected, event.speedFactor);
+    if (playbackSeconds > affected || !affected) this.advanceDriverFrame(playbackSeconds - affected, 1);
+  }
+
+  advanceDriverFrame(seconds, factor) {
+    const scale = factor * this.environmentSpeedFactor * this.eventSpeedFactor;
+    if (this.driverPlayback) {
+      const segments = this._getCurrentSegments();
+      const length = segments.totalLength;
+      const duration = length / this.baseSpeed;
+      const leg = this.currentStageIndex ?? (this.currentStage - 1);
+      const result = this.driverPlayback.frame({
+        assignmentId: this.assignmentId, vehicleId: this.vehicleId, leg,
+        local: duration ? Math.min(1, this.animationTime / duration) : 1,
+        rate: duration ? scale / duration : 0, seconds, realSeconds: seconds / this.speedFactor,
+        recovery: this.replacementRecoveryMode, origin: this.recoveryLeg === leg ? this.recoveryOrigin : undefined
+      });
+      if (result) {
+        this.animationTime = result.position * duration;
+        this.playingRest = result.resting;
+        if (result.resting && !this.driverResting) {
+          this.currentProgress = result.position;
+          this.currentPosition = this._getPositionByDistance(length * result.position, this._getCurrentPath(), segments);
+          this._updateMarkerPosition();
+        }
+        this.setDriverResting(result.resting);
+        return;
+      }
+      if (this.playingRest) {
+        this.playingRest = false;
+        this.setDriverResting(false);
+      }
     }
+    if (!this.driverResting) this.animationTime += seconds * scale;
   }
 
   updateEnvironmentImpact(weather) {
@@ -4515,17 +4551,14 @@ class VehicleAnimation {
     // Normal phase/progress remains frontend-owned so polling cannot move the marker.
     const resting = Boolean(matchingVehicle && Number(snapshot.assignmentId) === Number(this.assignmentId)
         && snapshot.driverCondition?.state === 'RESTING');
-    if (resting !== this.driverResting) {
-      this.driverResting = resting;
-      this.lastUpdateTime = null;
-      const task = this.statusManager?.assignmentData?.get(this.vehicleId);
-      if (task && String(task.assignmentId) === String(this.assignmentId)) {
-        task.driverResting = resting;
-        const status = task.frontendStatus || this.statusManager.getVehicleStatus(this.vehicleId) || snapshot?.status;
-        // 预设延误在到站前仍是 PENDING，休息引发的图标刷新不能提前显示受阻标记。
-        const delay = this.displayEvent?.status === 'ACTIVE' ? this.displayEvent.serviceStop : null;
-        this.statusManager.updateVehicleIcon(this.vehicleId, status, delay);
-      }
+    if (!this.driverPlayback || this.driverPlayback.useLive(this, resting ? snapshot.driverCondition : null)) {
+      if (resting !== this.driverResting) this.lastUpdateTime = null;
+      this.setDriverResting(resting, snapshot?.status);
+    }
+    if (this.replacementRecoveryMode && this.recoveryLeg == null && matchingAssignment
+        && Number.isFinite(snapshot.drivingProgress)) {
+      this.recoveryLeg = snapshot.drivingLegIndex;
+      this.recoveryOrigin = snapshot.drivingProgress;
     }
     if (matchingVehicle) {
       this.updateBackendVehicleState(snapshot, true);
@@ -4546,6 +4579,18 @@ class VehicleAnimation {
   }
 
   // 获取当前路径
+  setDriverResting(resting, fallbackStatus) {
+    if (resting === this.driverResting) return;
+    this.driverResting = resting;
+    const task = this.statusManager?.assignmentData?.get(this.vehicleId);
+    if (task && String(task.assignmentId) === String(this.assignmentId)) {
+      task.driverResting = resting;
+      const status = task.frontendStatus || this.statusManager.getVehicleStatus(this.vehicleId) || fallbackStatus;
+      const delay = this.displayEvent?.status === 'ACTIVE' ? this.displayEvent.serviceStop : null;
+      this.statusManager.updateVehicleIcon(this.vehicleId, status, delay);
+    }
+  }
+
   _getCurrentPath() {
     return this.currentStage === 1 ? this.stage1Path : this.stage2Path;
   }
@@ -4645,9 +4690,13 @@ class VehicleAnimation {
       return;
     }
 
-    const distance = this.animationTime * this.baseSpeed;
     const totalLength = currentSegments.totalLength;
+    const distance = this.animationTime >= totalLength / this.baseSpeed
+        ? totalLength : this.animationTime * this.baseSpeed;
 
+    // 终点也需要消费到站事件，先于装卸延误和异步切段。零距离段直接到达。
+    this.currentProgress = distance >= totalLength ? 1 : distance / totalLength;
+    this.onDriverProgress?.(this);
     if (distance >= totalLength) {
       if (this.beginServiceDelay(currentPath)) {
         this.animationFrameId = requestAnimationFrame(() => this._animate());
@@ -4658,8 +4707,6 @@ class VehicleAnimation {
       this._completeCurrentStage();
     } else {
       this.currentPosition = this._getPositionByDistance(distance, currentPath, currentSegments);
-      this.currentProgress = distance / totalLength;
-
       this._updateMarkerPosition();
       this.animationFrameId = requestAnimationFrame(() => this._animate());
     }
@@ -5077,6 +5124,7 @@ class VehicleAnimationManager {
       animation = new VehicleAnimation(assignment, routeData, this.statusManager);
     }
     this.animations.set(assignment.assignmentId, animation);
+    animation.driverPlayback = driverPlayback;
 
     // 设置初始速度因子
     animation.updateSpeedFactor(this.globalSpeedFactor);
@@ -5086,6 +5134,7 @@ class VehicleAnimationManager {
     animation.updateEventImpact(this.eventImpactsByVehicle.get(assignment.vehicleId) || null);
     const drivingSnapshot = this.drivingSnapshotsByVehicle.get(assignment.vehicleId) || null;
     animation.updateDrivingSnapshot(drivingSnapshot);
+    driverPlayback.update(animation);
 
     // 如果全局未暂停，则启动动画
     if (!this.isPaused) {
@@ -5135,6 +5184,7 @@ class VehicleAnimationManager {
       animation.cleanup();
     });
     this.animations.clear();
+    driverPlayback.clear();
     console.log('[VehicleAnimationManager] 停止所有动画并清理资源');
   }
 
@@ -5185,6 +5235,7 @@ class VehicleAnimationManager {
       animation.stop();
       animation.cleanup();
       this.animations.delete(assignmentId);
+      driverPlayback.remove(assignmentId);
       console.log(`[VehicleAnimationManager] 移除动画: ${assignmentId}`);
     }
   }
@@ -5863,10 +5914,13 @@ const vehicles = reactive([]); // 车辆列表，将从Assignment中获取
 const monitorShipments = reactive([]);
 const monitorAssignments = reactive([]);
 const driverDisplay = shallowRef(new Map());
-const driverForTask = task => displayDriver(driverDisplay.value, task);
+const restIsPrimary = (driver, status) => isDriverResting(driver)
+    && !['BREAKDOWN', 'SCRAPPED', 'RESERVED_REPLACEMENT'].includes(status);
+const driverForTask = task => withPlayedCondition(
+    displayDriver(driverDisplay.value, task), task, driverPlayback.current(task));
 function replacementDriver(vehicle) {
   return vehicle.phase === 'HANDED_OFF'
-      ? driverForTask({ assignmentId: vehicle.assignmentId, vehicleId: vehicle.id })
+      ? driverForTask({ assignmentId: vehicle.assignmentId, vehicleId: vehicle.id, handedOff: true })
       : currentDriver(null);
 }
 const monitorVehicles = reactive([]);
@@ -5991,11 +6045,20 @@ function createReplacementOverlay(event, snapshot) {
     });
   };
   return {
-    driverResting(row) {
+    advanceDriver(row, playback, length, seconds) {
+      const local = length ? playback.meters / length : 1;
+      const result = driverPlayback.frame({
+        assignmentId: row.assignmentId, vehicleId: row.spareVehicleId,
+        leg: snapshot.nextStopIndex + playback.leg, local, seconds, realSeconds: seconds / speedFactor.value,
+        rate: length ? 20 / length : 0,
+        recovery: true, origin: playback.leg === 0 ? snapshot.originalLegProgress : undefined
+      });
+      if (result) return result;
       const task = findFloatingAssignmentSupplement(row, row.spareVehicleId);
-      const resting = isDriverResting(task);
+      return isDriverResting(task) ? { position: local, resting: true } : null;
+    },
+    restBadge(resting) {
       if (spareContent.firstElementChild) setRestBadge(spareContent.firstElementChild, resting);
-      return resting;
     },
     drawApproach(path, position, row) {
       if (path.length > 1) approach = new AMapLib.Polyline({
@@ -6037,6 +6100,12 @@ function createReplacementOverlay(event, snapshot) {
 }
 
 const ordinaryManualEvents = () => !mapViewDisposed && !resetInProgress.value && !isExperimentRunActive.value && !sandboxRunBusy.value;
+const driverPlayback = useDriverBehaviorPlayback({
+  http: request,
+  enabled: ordinaryManualEvents,
+  paused: () => !isSimulationRunning.value || animationManager?.isPaused,
+  excluded: ownsReplacementRoute
+});
 const manualReplacement = useManualReplacement({
   http: request, enabled: ordinaryManualEvents, running: () => ordinaryManualEvents() && isSimulationRunning.value,
   speed: () => speedFactor.value, render: createReplacementOverlay, ownRoutes: syncReplacementRouteOwnership
@@ -6389,8 +6458,8 @@ const floatingVehicleImpactDisplay = computed(() => {
 });
 const floatingVehicleDriverText = computed(() => driverLabel(floatingDriver.value, driverStatusMap));
 const floatingVehicleLiveStatus = computed(() => {
-  if (isDriverResting(floatingDriver.value)) return { text: '停车休息', color: '#7244bb' };
   const status = floatingVehicleLiveDisplay.value.currentStatus || '-';
+  if (restIsPrimary(floatingDriver.value, status)) return { text: '停车休息', color: '#7244bb' };
   return { text: statusMap[status]?.text || status, color: statusMap[status]?.color || '#ccc' };
 });
 const floatingVehicleTitle = computed(() =>
@@ -6458,13 +6527,18 @@ const calculateUsagePercent = (current, max) => {
 
 const firstDefined = (...values) => values.find(value => value !== undefined && value !== null);
 
-const syncTransportMonitorData = (monitorData = {}) => {
+const syncTransportMonitorData = (monitorData = {}, observation = null) => {
   const runId = monitorData.weather?.runId;
   const changedRun = runId != null && monitorWeather.value?.runId != null
       && String(runId) !== String(monitorWeather.value.runId);
   const playing = Array.from(activeRoutes.value.values(), route => !route.cleaned && route.assignment);
+  // 重置时直接清理。旧监控请求晚到时，不能让回放退回旧批次。
   for (const vehicle of replacementDisplay.values()) {
-    if (vehicle.phase === 'HANDED_OFF') playing.push({ assignmentId: vehicle.assignmentId, vehicleId: vehicle.id });
+    if (vehicle.phase === 'HANDED_OFF') playing.push({ assignmentId: vehicle.assignmentId, vehicleId: vehicle.id, handedOff: true });
+  }
+  if (!observation) driverPlayback.clear();
+  else if (observation.epoch === simulationSessionRecords.value.epoch) {
+    void driverPlayback.sync(runId, monitorData.assignments || [], playing);
   }
   driverDisplay.value = driverSnapshots(changedRun || !Object.keys(monitorData).length ? new Map() : driverDisplay.value,
       monitorData.assignments || [], playing);
@@ -6535,7 +6609,7 @@ const fetchTransportMonitor = async () => {
     throw error;
   }
   const monitorData = response.data || {};
-  syncTransportMonitorData(monitorData);
+  syncTransportMonitorData(monitorData, observation);
   observeSimulationRequestSafely({ ...observation, phase: 'success', receivedAt: new Date().toISOString(), data: monitorData });
   return monitorData;
 };
@@ -7695,6 +7769,7 @@ const visibleTransportTasks = computed(() => {
       ...route,
       ...(matching ? task : {}),
       ...driverForTask(route),
+      displayVehicleStatus: status,
       displayStatusText: status ? displayStatusTextForVehicleStatus(status) : route.statusText
     };
   });
@@ -8479,6 +8554,7 @@ onUnmounted(() => {
   window.removeEventListener('resize', updateDataViewport);
   dataDrawerReturnFocus = null;
   mapViewDisposed = true;
+  driverPlayback.clear(true);
   manualReplacement.clear({ unmount: true });
   stopMapContainerResizeObserver();
   clearLocalOrdinaryNavigation();

@@ -234,7 +234,6 @@ export function useManualReplacement({ http, enabled, running, speed, render, ow
           advance(entry, 'arrived')
         }
       } else if (AFTER_ARRIVAL.has(row.phase)) {
-        if (row.phase === 'HANDED_OFF' && overlay.driverResting?.(row)) continue
         const transferSeconds = entry.cache.snapshot.loaded ? 3 : 0.75
         if (playback.transfer < transferSeconds) {
           overlay.transfer(entry.cache.snapshot.position, row, entry.cache.snapshot.loaded)
@@ -242,11 +241,14 @@ export function useManualReplacement({ http, enabled, running, speed, render, ow
         } else if (playback.leg < entry.routes.length) {
           const route = entry.routes[playback.leg]
           const action = entry.cache.snapshot.remaining[playback.leg].action
-          playback.meters = Math.min(route.length, playback.meters + meters)
+          const driver = row.phase === 'HANDED_OFF'
+            ? overlay.advanceDriver?.(row, playback, route.length, seconds * speed()) : null
+          playback.meters = driver ? driver.position * route.length : Math.min(route.length, playback.meters + meters)
           overlay.continueTrip(pointOnPath(route, playback.meters), row,
             playback.meters < route.length ? (playback.loaded ? 'TRANSPORT_DRIVING' : 'ORDER_DRIVING')
               : (action === 'LOAD' ? 'LOADING' : 'UNLOADING'), playback.leg, playback.loaded)
-          if (playback.meters === route.length) {
+          overlay.restBadge?.(Boolean(driver?.resting))
+          if (!driver?.resting && playback.meters === route.length) {
             playback.service += seconds * speed()
             if (playback.service >= 2) {
               if (action === 'LOAD') playback.loaded = true
