@@ -10,6 +10,7 @@ import org.example.roadsimulation.repository.AssignmentLegRepository;
 import org.example.roadsimulation.repository.AssignmentRepository;
 import org.example.roadsimulation.repository.DriverRepository;
 import org.example.roadsimulation.service.AssignmentService;
+import org.example.roadsimulation.service.DriverConditionService;
 import org.example.roadsimulation.service.TransportMetricsService;
 import org.example.roadsimulation.service.TransportLifecycleService;
 import org.example.roadsimulation.service.TransportRandomEventService;
@@ -31,6 +32,7 @@ import java.util.Set;
 @Service
 @Transactional
 public class AssignmentServiceImpl implements AssignmentService {
+    @Autowired private DriverConditionService driverConditions;
 
     @Autowired
     private AssignmentRepository assignmentRepository;
@@ -190,6 +192,7 @@ public class AssignmentServiceImpl implements AssignmentService {
     public AssignmentResponseDTO completeAssignment(Long id) {
         Assignment assignment = findAssignmentById(id);
         assignment.setStatus(AssignmentStatus.COMPLETED);
+        if (driverConditions != null) driverConditions.recordEnd(assignment);
         assignment.setEndTime(LocalDateTime.now());
         assignmentRepository.save(assignment);
 

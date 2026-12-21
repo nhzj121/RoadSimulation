@@ -41,6 +41,7 @@ import java.util.Set;
 
 @Service
 public class TransportLifecycleService {
+    @Autowired private DriverConditionService driverConditions;
     private DriverResourceService driverResources;
 
     @Autowired
@@ -310,6 +311,7 @@ public class TransportLifecycleService {
         }
 
         Assignment saved = assignmentRepository.save(assignment);
+        if (driverConditions != null) driverConditions.recordOwner(saved, managedVehicle, assignment.getAssignedDriver());
         refreshShipments(touchedShipments);
         return saved;
     }
@@ -748,6 +750,7 @@ public class TransportLifecycleService {
             recordDriverHistory(assignment, oldDriver, AssignmentDriverHistory.Action.RELEASE,
                     reason, reason, Driver.DriverStatus.ASSIGNED, oldDriverNewStatus);
             assignmentRepository.save(assignment);
+            if (driverConditions != null) driverConditions.recordOwner(assignment, assignment.getAssignedVehicle(), replacement);
             return true;
         }
 
@@ -765,6 +768,7 @@ public class TransportLifecycleService {
         recordDriverHistory(assignment, replacement, AssignmentDriverHistory.Action.BIND,
                 reason, reason, beforeStatus, Driver.DriverStatus.ASSIGNED);
         assignmentRepository.save(assignment);
+        if (driverConditions != null) driverConditions.recordOwner(assignment, assignment.getAssignedVehicle(), replacement);
 
         log.info("任务 {} 换司机：司机 {}（{}）→ 司机 {}（{}），原因: {}",
                 assignment.getId(), oldDriver.getId(), oldDriverNewStatus,
@@ -927,6 +931,7 @@ public class TransportLifecycleService {
         }
 
         assignment.setStatus(Assignment.AssignmentStatus.COMPLETED);
+        if (driverConditions != null) driverConditions.recordEnd(assignment);
         assignment.setEndTime(now);
         assignment.setUpdatedBy(actor);
         assignment.setUpdatedTime(LocalDateTime.now());
@@ -1024,6 +1029,7 @@ public class TransportLifecycleService {
         if (assignment != null) {
             assignment.setAssignedVehicle(null);
             assignment.setStatus(Assignment.AssignmentStatus.FAILED);
+            if (driverConditions != null) driverConditions.recordEnd(assignment);
             assignment.setUpdatedBy(reason);
             assignment.setUpdatedTime(LocalDateTime.now());
             assignmentRepository.save(assignment);
@@ -1056,6 +1062,7 @@ public class TransportLifecycleService {
         }
 
         assignment.setStatus(Assignment.AssignmentStatus.CANCELLED);
+        if (driverConditions != null) driverConditions.recordEnd(assignment);
         assignment.setEndTime(now);
         assignment.setUpdatedBy(reason != null ? reason : actor);
         assignment.setUpdatedTime(LocalDateTime.now());

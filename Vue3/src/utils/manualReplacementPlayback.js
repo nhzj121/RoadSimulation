@@ -55,5 +55,7 @@ export function captureRemainingRoute(animation) {
     animation.routeData?.assignment || {}
   const task = { routeName, startPOIName, endPOIName, goodsName, quantity, goodsWeightPerUnit, goodsVolumePerUnit, nodes }
   const loaded = vrp ? animation.runtimeLoad > 0 : nextStopIndex > 0
-  return { position, nextStopIndex, loaded, vrp, remaining, task }
+  return { position, nextStopIndex, originalLegProgress: animation.currentProgress,
+    originalVehicleId: animation.vehicleId, originalDriverId: animation.routeData?.assignment?.driverId,
+    loaded, vrp, remaining, task }
 }

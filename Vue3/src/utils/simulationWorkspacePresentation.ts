@@ -15,6 +15,12 @@ export const VISIBLE_VEHICLE_GROUPS = [
   { label: '其他', statuses: [] as string[], color: '#8B5CF6', note: '' }
 ];
 
+/** 只改普通仿真图例，保留状态分组、计数以及沙箱历史图例。 */
+export function ordinaryVehicleChart(chart: DomainChartModel): DomainChartModel {
+  return { ...chart, items: chart.items.map(item =>
+    item.label === '异常' ? { ...item, label: '故障与接替' } : item) };
+}
+
 export interface VisibleVehicleDisplay { id?: number | string; vehicleId?: number | string; status?: string }
 
 /** 只对既有地图可见车辆投影计数，不读取业务接口、不修改车辆或动画。 */

@@ -5,9 +5,9 @@
       <slot v-if="groupKey === 'vehicle'" name="vehicle-state">
         <EvaluationDomainChart :model="viewModel.primary" />
       </slot>
-      <EvaluationDomainChart v-else :model="viewModel.primary" />
-      <div class="domain-visualization__summary">
-        <div class="domain-visualization__statistics">
+      <EvaluationDomainChart v-else-if="showChart(viewModel.primary)" :model="viewModel.primary" />
+      <div v-if="viewModel.statistics.length || viewModel.ratios.length" class="domain-visualization__summary">
+        <div v-if="viewModel.statistics.length" class="domain-visualization__statistics">
           <article v-for="metric in viewModel.statistics" :key="metric.id" class="domain-stat" :class="metricClass(metric)">
             <span>{{ metric.label }}</span>
             <strong>{{ metric.text }}</strong>
@@ -16,7 +16,7 @@
             <p v-if="metric.reason">{{ metric.reason }}</p>
           </article>
         </div>
-        <article class="domain-ratios">
+        <article v-if="viewModel.ratios.length" class="domain-ratios">
           <h5>{{ groupKey === 'vehicle' ? '载重水平' : groupKey === 'cargo' ? '需求履约' : '完成与载重水平' }}</h5>
           <div v-for="metric in viewModel.ratios" :key="metric.id" class="domain-ratio" :class="metricClass(metric)">
             <div class="domain-ratio__heading"><span>{{ metric.label }}</span><strong>{{ metric.text }}</strong></div>
@@ -29,7 +29,7 @@
         </article>
       </div>
     </div>
-    <div class="domain-visualization__charts">
+    <div v-if="viewModel.charts.length" class="domain-visualization__charts">
       <EvaluationDomainChart v-for="model in viewModel.charts" :key="model.id" :model="model" />
     </div>
     <div v-if="viewModel.sections.length" class="domain-visualization__sections">
@@ -52,12 +52,26 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import type { EvaluationSnapshot } from '../types/evaluation';
-import type { DomainMetricDisplay } from '../utils/evaluationDomainPresentation';
+import type { DomainChartModel, DomainMetricDisplay } from '../utils/evaluationDomainPresentation';
+import { showOrdinaryMetric } from '../utils/temporaryDisplaySettings';
 import { buildDomainViewModel, domainStatusText } from '../utils/evaluationDomainPresentation';
 import EvaluationDomainChart from './EvaluationDomainChart.vue';
 
-const props = defineProps<{ snapshot: EvaluationSnapshot; groupKey: string }>();
-const viewModel = computed(() => buildDomainViewModel(props.snapshot, props.groupKey));
+const props = defineProps<{ snapshot: EvaluationSnapshot; groupKey: string; ordinary?: boolean }>();
+const showChart = (chart: DomainChartModel) => !props.ordinary || chart.state === 'ready' || chart.state === 'empty';
+const showMetric = (metric: DomainMetricDisplay) => !metric.issue && showOrdinaryMetric(metric.id, metric);
+const viewModel = computed(() => {
+  const model = buildDomainViewModel(props.snapshot, props.groupKey, props.ordinary);
+  if (!model || !props.ordinary) return model;
+  return {
+    ...model,
+    charts: model.charts.filter(showChart).map(chart => ({ ...chart, notices: [] })),
+    statistics: model.statistics.filter(showMetric),
+    ratios: model.ratios.filter(showMetric),
+    sections: model.sections.map(section => ({ ...section, metrics: section.metrics.filter(showMetric) }))
+      .filter(section => section.metrics.length)
+  };
+});
 const groupLabel = computed(() => ({ vehicle: '车辆', cargo: '货物', task: '运输任务' } as Record<string, string>)[props.groupKey] || '评价');
 function metricClass(metric: DomainMetricDisplay): string {
   return metric.issue || metric.status === 'INVALID' ? 'is-invalid' : metric.status === 'AVAILABLE' ? '' : 'is-unavailable';
@@ -65,6 +79,7 @@ function metricClass(metric: DomainMetricDisplay): string {
 </script>
 
 <style scoped>
+.domain-visualization__top > :only-child, .domain-visualization__charts > :only-child { grid-column: 1 / -1; }
 .domain-visualization { min-width: 0; margin-top: 16px; }
 .domain-visualization__top { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); align-items: start; gap: 14px; }
 .domain-visualization__summary { display: grid; min-width: 0; gap: 12px; }

@@ -12,14 +12,14 @@
         :center-label="vehicleMode === 'current' ? '当前可见车辆' : '状态进入次数'" />
       <p v-if="vehicleMode === 'activity'" class="data-right-panel__activity-note">本页观察 · 实际时间窗口 · 暂停仍过期；次数不代表工作量。</p>
     </section>
-    <section class="data-right-panel__section">
-      <span class="data-right-panel__source">后端履约 · 总需求 {{ cargoTotalText }} t</span>
+    <section v-if="showCargo || feedState.networkError" class="data-right-panel__section">
+      <span v-if="showCargo" class="data-right-panel__source">后端履约 · 总需求 {{ cargoTotalText }} t</span>
       <div v-if="feedState.networkError" class="data-right-panel__message" role="alert">
         实时评价读取失败：{{ feedState.networkError }}<template v-if="feedState.snapshot">；保留最近成功快照。</template>
       </div>
       <div v-if="feedState.initialLoading" class="data-right-panel__state">正在读取货物履约数据。</div>
       <div v-else-if="feedState.waitingForSnapshot || !cargoChart" class="data-right-panel__state">等待首个评价快照。</div>
-      <EvaluationDomainChart v-else :model="cargoChart" :visible="visible" compact />
+      <EvaluationDomainChart v-else-if="showCargo" :model="cargoChart" :visible="visible" compact />
     </section>
     <footer class="data-right-panel__footer"><span>精确明细保留在完整评价页</span><ElButton type="primary" plain size="small" @click="emit('open-full')">完整评价</ElButton></footer>
   </section>
@@ -29,7 +29,7 @@ import { computed, ref } from 'vue';
 import { ElButton } from 'element-plus';
 import type { SimulationEvaluationFeedState } from '../../composables/useSimulationEvaluationFeed';
 import { buildDomainViewModel, domainNumber } from '../../utils/evaluationDomainPresentation';
-import { buildVisibleVehicleChart, type VisibleVehicleDisplay } from '../../utils/simulationWorkspacePresentation';
+import { buildVisibleVehicleChart, ordinaryVehicleChart, type VisibleVehicleDisplay } from '../../utils/simulationWorkspacePresentation';
 import { createVehicleActivityWindow } from '../../utils/vehicleActivityPresentation';
 import type { DomainChartModel } from '../../utils/evaluationDomainPresentation';
 import EvaluationDomainChart from '../EvaluationDomainChart.vue';
@@ -40,8 +40,12 @@ const emit = defineEmits<{ (event: 'open-full'): void }>();
 const vehicleChart = computed(() => buildVisibleVehicleChart(props.visibleVehicles));
 const vehicleMode = ref<'current' | 'activity'>('current');
 const emptyActivityChart = createVehicleActivityWindow().chart(0);
-const selectedVehicleChart = computed(() => vehicleMode.value === 'current' ? vehicleChart.value : props.activityChart || emptyActivityChart);
-const cargoChart = computed(() => props.feedState.snapshot ? buildDomainViewModel(props.feedState.snapshot, 'cargo')?.primary || null : null);
+const selectedVehicleChart = computed(() => {
+  const chart = vehicleMode.value === 'current' ? vehicleChart.value : props.activityChart || emptyActivityChart;
+  return props.recorded ? chart : ordinaryVehicleChart(chart);
+});
+const cargoChart = computed(() => props.feedState.snapshot ? buildDomainViewModel(props.feedState.snapshot, 'cargo', !props.recorded)?.primary || null : null);
+const showCargo = computed(() => props.recorded || !cargoChart.value || ['ready', 'empty'].includes(cargoChart.value.state));
 const cargoTotalText = computed(() => cargoChart.value && ['ready', 'empty'].includes(cargoChart.value.state) ? domainNumber(cargoChart.value.total) : '--');
 </script>
 <style scoped>

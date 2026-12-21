@@ -11,6 +11,8 @@ import java.util.*;
 @Service
 @Transactional
 public class DriverResourceService {
+    @org.springframework.beans.factory.annotation.Autowired
+    private DriverConditionService driverConditions;
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private ManualReplacementStore manualReplacementStore;
     @jakarta.persistence.PersistenceContext
@@ -89,6 +91,7 @@ public class DriverResourceService {
                 || !reservationValid(replacementId,eventId,replacementVehicle))
             throw new IllegalStateException("Replacement driver reservation or original ownership changed");
         old.removeAssignment(assignment); next.addAssignment(assignment);
+        if (driverConditions != null) driverConditions.recordOwner(assignment, replacementVehicle, next, at);
         next.setReservedReplacementEventId(null);
         // Original driver remains occupied until this successful handoff, not at failure onset.
         if(assignments.findDriverCurrentAssignments(old.getId(),OPEN).stream()

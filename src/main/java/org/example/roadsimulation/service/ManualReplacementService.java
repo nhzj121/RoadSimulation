@@ -7,6 +7,7 @@ import org.example.roadsimulation.core.SimulationContext;
 import org.example.roadsimulation.core.SimulationModeGuard;
 import org.example.roadsimulation.entity.Assignment;
 import org.example.roadsimulation.entity.AssignmentNode;
+import org.example.roadsimulation.entity.Driver;
 import org.example.roadsimulation.entity.TransportRandomEvent;
 import org.example.roadsimulation.entity.Vehicle;
 import org.example.roadsimulation.entity.VehicleReplacementAttempt;
@@ -45,7 +46,9 @@ public class ManualReplacementService {
     public record Snapshot(long eventId, String runId, String requestId, long originalVehicleId, String originalPlate,
                            long assignmentId, double longitude, double latitude, int nextStopIndex,
                            ManualReplacementStore.Phase phase, Long attemptId, Long spareVehicleId, String sparePlate,
-                           Double spareLongitude, Double spareLatitude, boolean restored, String reason) {}
+                           Double spareLongitude, Double spareLatitude, boolean restored, String reason,
+                           Double spareMaxLoadCapacity, Double spareMaxVolumeCapacity,
+                           Long spareDriverId, String spareDriverName) {}
     public record Monitor(String runId, boolean available, List<Snapshot> replacements) {}
     private record Position(double longitude, double latitude) {}
     private record Candidate(Vehicle vehicle, Position position, double distance) {}
@@ -508,11 +511,23 @@ public class ManualReplacementService {
         return task.getStatus() == Assignment.AssignmentStatus.ASSIGNED || task.getStatus() == Assignment.AssignmentStatus.IN_PROGRESS;
     }
 
-    private static Snapshot snapshot(ManualReplacementStore.State state, TransportRandomEvent event) {
+    private Snapshot snapshot(ManualReplacementStore.State state, TransportRandomEvent event) {
+        // 续播期间接替车没有执行中的任务，额定容量和司机身份直接按本次接替事件读取。
+        boolean active = state.phase() == EN_ROUTE || state.phase() == VISUAL_ONLY || state.phase() == HANDED_OFF;
+        Vehicle spare = active && event.getReplacementVehicleId() != null
+                ? entityManager.find(Vehicle.class, event.getReplacementVehicleId()) : null;
+        Driver driver = spare != null && event.getReplacementDriverId() != null
+                ? entityManager.find(Driver.class, event.getReplacementDriverId()) : null;
+        if (driver != null && state.phase() != HANDED_OFF
+                && !Objects.equals(driver.getReservedReplacementEventId(), state.eventId())) {
+            driver = null;
+        }
         return new Snapshot(state.eventId(), state.runId(), state.requestId(), state.originalVehicleId(), event.getLicensePlate(),
                 state.assignmentId(), state.longitude(), state.latitude(), state.nextStopIndex(), state.phase(), state.attemptId(),
                 event.getReplacementVehicleId(), event.getReplacementLicensePlate(), state.spareLongitude(),
-                state.spareLatitude(), state.restored(), state.reason());
+                state.spareLatitude(), state.restored(), state.reason(),
+                spare == null ? null : spare.getMaxLoadCapacity(), spare == null ? null : spare.getCargoVolume(),
+                driver == null ? null : driver.getId(), driver == null ? null : driver.getDriverName());
     }
 
     private static void conflict(String reason) {

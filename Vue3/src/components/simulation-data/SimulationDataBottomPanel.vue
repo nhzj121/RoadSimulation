@@ -8,25 +8,42 @@
       <small class="data-bottom-shell__health" :title="healthDetail">{{ sourceHealthText(state.health.evaluation) }}</small>
     </header>
     <div v-if="collapsed" class="data-bottom-shell__summary" aria-label="六项指标摘要">
-      <span v-if="!objectives.length">等待评价快照</span>
+      <span v-if="!snapshot">等待评价快照</span>
       <span v-for="objective in objectives" :key="objective.metricId" :title="`${objective.label}：${objective.valueText}；${objective.reason || objective.statusText}`">{{ objective.label }} {{ objective.valueText }}</span>
     </div>
     <div v-show="!collapsed" class="data-bottom-shell__main">
+      <p v-if="ordinaryEvents && state.health.transport.currentError" class="data-bottom-shell__warning" role="alert">
+        运输监控连接失败，自动事件可能未及时更新。
+      </p>
       <p v-if="feedState?.networkError" class="data-bottom-shell__warning" role="alert">{{ feedState.networkError }}<span v-if="snapshot">；显示最近成功评价快照。</span></p>
       <div v-if="!snapshot" class="data-bottom-shell__empty" role="status">{{ feedState?.initialLoading ? '正在读取评价快照。' : '等待首个评价快照，六项指标不以 0 代替缺失值。' }}</div>
-      <div v-else class="data-bottom-shell__objectives">
+      <div v-else-if="objectives.length" class="data-bottom-shell__objectives">
         <article v-for="objective in objectives" :key="objective.metricId" class="data-bottom-shell__objective" :title="objective.reason || objective.statusText">
           <div><span>目标 {{ objective.index }} · {{ objective.direction }}</span><small>{{ objective.statusText }}</small></div>
           <strong>{{ objective.valueText }}</strong><h4>{{ objective.label }}</h4>
           <SimulationPresentationChart :option="sparkline(objective.metricId, objective.index)" :visible="visible && !collapsed" :height="30" :label="`${objective.label}最近快照趋势`" empty-text="暂无可用趋势点" />
         </article>
       </div>
-      <div v-if="overview" class="data-bottom-shell__evaluation-note">
+      <div v-if="overview && !ordinaryEvents" class="data-bottom-shell__evaluation-note">
         <span :title="`${overview.serviceConstraint.cargoP95Text} / ${overview.serviceConstraint.taskP95Text}；阈值 ${overview.serviceConstraint.thresholdText}`">P95 等待约束：{{ overview.serviceConstraint.resultText }}</span>
         <span v-if="overview.errorCodes.length" class="data-bottom-shell__warning" :title="overview.errorCodes.join('、')">本轮评价提示 {{ overview.errorCodes.length }} 项</span>
       </div>
     </div>
-    <details v-show="!collapsed" class="data-bottom-shell__details">
+    <details v-if="ordinaryEvents" v-show="!collapsed" class="data-bottom-shell__details">
+      <summary>随机事件记录 · 进行中 {{ eventCounts.active }} · 已预设 {{ eventCounts.pending }} · 已结束 {{ eventCounts.finished }}</summary>
+      <div class="data-bottom-shell__content">
+        <div v-if="!ordinaryEvents.length" class="data-bottom-shell__empty">暂无随机事件记录</div>
+        <ol v-else class="data-bottom-shell__records" aria-label="随机事件记录">
+          <li v-for="row in ordinaryEvents" :key="row.id" class="data-bottom-shell__record-heading">
+            <span class="data-bottom-shell__tag">{{ eventLabels[row.state] }}</span>
+            <strong>{{ row.vehicle }}</strong>
+            <span>{{ row.title }}</span>
+            <span>{{ row.detail }}</span>
+          </li>
+        </ol>
+      </div>
+    </details>
+    <details v-else v-show="!collapsed" class="data-bottom-shell__details">
       <summary>事件与异常记录 · {{ state.records.length }} 条</summary>
       <p class="data-bottom-shell__record-note">页面会话最近50条；采样之间的事件可能未被观察到。{{ healthDetail }}</p>
       <nav class="data-bottom-shell__filters" aria-label="记录分类">
@@ -64,15 +81,25 @@ import type { SimulationEvaluationFeedState } from '../../composables/useSimulat
 import type { EvaluationSnapshot } from '../../types/evaluation';
 import { buildSimulationDataRightViewModel } from '../../utils/simulationDataRightPresentation';
 import { objectiveSparkline } from '../../utils/simulationWorkspacePresentation';
+import { showOrdinaryMetric } from '../../utils/temporaryDisplaySettings';
 import SimulationPresentationChart from './SimulationPresentationChart.vue';
 
 // Phase 5：组件只消费父级会话状态，卸载/隐藏不会改变记录，也不建立网络请求。
+const eventLabels = { active: '进行中', pending: '已预设', finished: '已结束' };
+type EventRow = { id: string; state: keyof typeof eventLabels; vehicle: string; title: string; detail: string };
 const props = withDefaults(defineProps<{ state: SessionRecordsState; collapsed?: boolean; compact?: boolean; visible?: boolean;
+  ordinaryEvents?: EventRow[];
   feedState?: SimulationEvaluationFeedState; trendSnapshots?: EvaluationSnapshot[] }>(), { collapsed: false, compact: false, visible: true, trendSnapshots: () => [] });
 const snapshot = computed(() => props.feedState?.snapshot || null);
 const snapshotStatusText = computed(() => ({ COMPLETE: '完整', PARTIAL: '部分完成', FAILED: '失败' }[snapshot.value?.snapshotStatus || 'COMPLETE']));
 const overview = computed(() => snapshot.value ? buildSimulationDataRightViewModel(snapshot.value) : null);
-const objectives = computed(() => overview.value?.objectives || []);
+const objectives = computed(() => (overview.value?.objectives || []).filter(item =>
+  !props.ordinaryEvents || showOrdinaryMetric(item.metricId, snapshot.value?.metrics?.[item.metricId])));
+const eventCounts = computed(() => {
+  const counts = { active: 0, pending: 0, finished: 0 };
+  for (const row of props.ordinaryEvents || []) counts[row.state]++;
+  return counts;
+});
 const colors = ['#168baf', '#337ecc', '#c68a2e', '#278577', '#7657bd', '#147e86'];
 const sparkline = (id: string, index: number) => snapshot.value ? objectiveSparkline(snapshot.value, props.trendSnapshots, id, colors[index - 1]) : null;
 const healthDetail = computed(() => sources.map(source => `${source.label}：${sourceHealthText(props.state.health[source.key])}；最近成功接收（页面时间）：${formatTime(props.state.health[source.key].lastSuccessAt)}`).join('。'));

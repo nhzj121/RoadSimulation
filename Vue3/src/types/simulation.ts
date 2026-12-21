@@ -1,4 +1,41 @@
 // types/simulation.ts
+export type DriverConditionState = 'ENERGETIC' | 'NORMAL' | 'TIRED' | 'EXHAUSTED' | 'RESTING';
+
+export interface DriverBehaviorEvent {
+    runId: string;
+    assignmentId: number;
+    vehicleId: number;
+    driverId: number;
+    driverName: string | null;
+    sequence: number;
+    eventType: 'TASK_STARTED' | 'CONDITION_CHANGED' | 'REST_STARTED' | 'REST_ENDED'
+        | 'ARRIVAL_RECOVERED' | 'DRIVER_CHANGED' | 'TASK_ENDED';
+    previousCondition: DriverConditionState | null;
+    currentCondition: DriverConditionState;
+    legIndex: number;
+    legProgress: number;
+    legExecutedDistanceMeters: number;
+    totalDrivingSeconds: number;
+    simulationTime: string;
+    restDurationSeconds: number | null;
+    endReason: 'COMPLETED' | 'FAILED' | 'CANCELLED' | null;
+}
+
+export interface DriverBehaviorQuery {
+    runId: string;
+    assignments: Array<{ assignmentId: number; afterSequence: number }>;
+}
+
+export interface DriverBehaviorBatch {
+    runId: string;
+    assignments: Array<{
+        runId: string;
+        assignmentId: number;
+        completed: boolean;
+        latestSequence: number;
+        events: DriverBehaviorEvent[];
+    }>;
+}
 export interface POIPairDTO {
     pairId: string;
     startPOIId: number;
@@ -64,8 +101,10 @@ export interface VehicleInfo {
     driverName?: string;
     driverStatus?: string;
     driverCondition?: {
-        state: 'ENERGETIC' | 'NORMAL' | 'TIRED' | 'EXHAUSTED' | 'RESTING';
+        state: DriverConditionState;
         restUntil?: string | null;
+        remainingSeconds?: number;
+        durationSeconds?: number;
     };
     driverPreferenceText?: string;
 

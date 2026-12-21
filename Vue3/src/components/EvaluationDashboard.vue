@@ -48,7 +48,7 @@
           <div class="evaluation-thresholds">
             <span>低载阈值 {{ formatRatio(snapshot.thresholds.lowLoadRatioThreshold) }}</span>
             <span>满载阈值 {{ formatRatio(snapshot.thresholds.fullLoadRatioThreshold) }}</span>
-            <span>最大服务等待 {{ formatPlainNumber(snapshot.thresholds.maxServiceWaitSeconds, 0) }} s</span>
+            <span v-if="evaluationSource">最大服务等待 {{ formatPlainNumber(snapshot.thresholds.maxServiceWaitSeconds, 0) }} s</span>
             <!-- Phase 8：只展示后端冻结的模型版本，不在前端复制或解释排放系数。 -->
             <span>排放模型 {{ snapshot.energyEmissionModel.modelId }}</span>
             <span>契约 v{{ snapshot.contractVersion }}</span>
@@ -86,23 +86,23 @@
           </div>
         </section>
 
-        <section class="evaluation-section evaluation-objectives-section">
+        <section v-if="visibleObjectiveIds.length" class="evaluation-section evaluation-objectives-section">
           <div class="evaluation-section-heading">
             <div>
               <span class="evaluation-section-kicker">GLOBAL OBJECTIVES</span>
               <h3>全局优化指标</h3>
-              <p>各项取自同轮评价快照。末端运输吨位已包含在累计运输吨位中。</p>
+              <p>各项取自同轮评价快照。<template v-if="visibleObjectiveIds.includes('terminalDeliveredTonnes') && visibleObjectiveIds.includes('cargoDeliveredTonnes')">末端运输吨位已包含在累计运输吨位中。</template></p>
             </div>
           </div>
           <div class="evaluation-objective-grid">
             <article
-              v-for="(metricId, index) in objectiveMetricIds"
+              v-for="metricId in visibleObjectiveIds"
               :key="metricId"
               class="evaluation-objective-card"
               :class="metricObjectiveClass(metricById(metricId))"
             >
               <div class="evaluation-objective-head">
-                <span>优化目标 {{ index + 1 }}</span>
+                <span>优化目标 {{ objectiveMetricIds.indexOf(metricId) + 1 }}</span>
                 <small :class="metricStatusClass(metricById(metricId))">
                   {{ objectiveStatus(metricById(metricId)) }}
                 </small>
@@ -116,7 +116,7 @@
             </article>
           </div>
 
-          <article class="evaluation-service-constraint" :class="serviceConstraintClass">
+          <article v-if="evaluationSource" class="evaluation-service-constraint" :class="serviceConstraintClass">
             <div class="evaluation-service-main">
               <span class="evaluation-service-icon">P95</span>
               <div>
@@ -149,22 +149,24 @@
             <div>
               <span class="evaluation-section-kicker">DOMAIN METRICS</span>
               <h3>车辆、货物、任务与外部环境</h3>
-              <p>按对象切换查看本轮评价；指标状态和不可用原因保持后端原始口径。</p>
+              <p v-if="evaluationSource">按对象切换查看本轮评价；指标状态和不可用原因保持后端原始口径。</p>
+              <p v-else>按对象查看本轮评价结果。</p>
             </div>
           </div>
 
           <div class="evaluation-domain-layout">
             <nav class="evaluation-domain-tabs" aria-label="评价对象">
               <button
-                v-for="group in coreMetricGroups"
+                v-for="group in displayedMetricGroups"
                 :key="group.key"
                 type="button"
-                :class="{ active: activeMetricGroupKey === group.key }"
-                :aria-pressed="activeMetricGroupKey === group.key"
+                :class="{ active: activeMetricGroup.key === group.key }"
+                :aria-pressed="activeMetricGroup.key === group.key"
                 @click="activeMetricGroupKey = group.key"
               >
                 <span>{{ group.title }}</span>
-                <strong>{{ groupSummary(group.key).available }}/{{ groupSummary(group.key).total }}</strong>
+                <strong v-if="evaluationSource">{{ groupSummary(group.key).available }}/{{ groupSummary(group.key).total }}</strong>
+                <strong v-else>{{ group.metricIds.length }}</strong>
                 <small>可用指标</small>
               </button>
             </nav>
@@ -175,7 +177,7 @@
                   <h4>{{ activeMetricGroup.title }}</h4>
                   <p>{{ activeMetricGroup.description }}</p>
                 </div>
-                <div class="evaluation-domain-statuses">
+                <div v-if="evaluationSource" class="evaluation-domain-statuses">
                   <span v-if="activeMetricGroupSummary.pending">{{ activeMetricGroupSummary.pending }} 暂不可用</span>
                   <span v-if="activeMetricGroupSummary.unsupported">{{ activeMetricGroupSummary.unsupported }} 不支持</span>
                   <span v-if="activeMetricGroupSummary.invalid" class="is-invalid">{{ activeMetricGroupSummary.invalid }} 无效</span>
@@ -188,6 +190,7 @@
                 :key="activeMetricGroup.key"
                 :snapshot="snapshot"
                 :group-key="activeMetricGroup.key"
+                :ordinary="!evaluationSource"
               >
                 <template #vehicle-state>
                   <VehicleDisplayStatusChart :visible-vehicles="visibleVehicles" :activity-chart="vehicleActivityChart" :recorded="!!evaluationSource" />
@@ -195,6 +198,7 @@
               </EvaluationDomainMetrics>
               <component
                 :is="activeMetricGroup.key === 'environment' ? 'div' : 'details'"
+                v-if="activeMetricGroup.metricIds.length || evaluationSource"
                 :key="`metric-details-${activeMetricGroup.key}`"
                 class="evaluation-domain-details"
               >
@@ -237,7 +241,7 @@
           </div>
         </section>
 
-        <section class="evaluation-section evaluation-deferred-section">
+        <section v-if="evaluationSource" class="evaluation-section evaluation-deferred-section">
           <div class="evaluation-section-heading">
             <div>
               <h3>完整契约覆盖概览</h3>
@@ -298,7 +302,7 @@
                 </option>
               </select>
             </label>
-            <label>
+            <label v-if="evaluationSource || historyMetricOptions.length">
               <span>趋势指标</span>
               <select v-model="selectedTrendMetricId" @change="loadSelectedTrend">
                 <option v-for="metric in historyMetricOptions" :key="metric.metricId" :value="metric.metricId">
@@ -324,7 +328,7 @@
           </div>
 
           <div class="evaluation-history-grid">
-            <div class="evaluation-trend-column">
+            <div v-if="evaluationSource || historyMetricOptions.length" class="evaluation-trend-column">
               <div class="evaluation-analysis-heading">
                 <div>
                   <h4>指标趋势</h4>
@@ -396,7 +400,7 @@
             >比较最终快照</ElButton>
           </div>
 
-          <section v-if="comparison" class="evaluation-comparison-analysis">
+          <section v-if="comparison && (evaluationSource || displayedComparisonMetrics.length)" class="evaluation-comparison-analysis">
             <div class="evaluation-comparison-analysis-head">
               <div>
                 <h4>单指标最终快照对比</h4>
@@ -421,7 +425,7 @@
             />
           </section>
 
-          <div v-if="comparison" class="evaluation-comparison-table">
+          <div v-if="comparison && (evaluationSource || displayedComparisonMetrics.length)" class="evaluation-comparison-table">
             <div class="evaluation-comparison-row evaluation-comparison-row--head">
               <span>指标</span><span>A · 左侧最终值</span><span>B · 右侧最终值</span><span>差值（B−A）</span><span>相对变化</span>
             </div>
@@ -462,7 +466,7 @@ import {
   isEvaluationRequestCanceled
 } from '../api/evaluationApi';
 import { shouldAcceptEvaluationSnapshot } from '../utils/evaluationSnapshotPolicy';
-import { evaluationWarningsForDisplay } from '../utils/temporaryDisplaySettings';
+import { evaluationWarningsForDisplay, showOrdinaryMetric } from '../utils/temporaryDisplaySettings';
 import type { WorkspaceEvaluationRun, WorkspaceEvaluationSource } from '../sandbox/workspaceEvaluation';
 import type {
   EvaluationMetricComparison,
@@ -639,8 +643,14 @@ const coreMetricGroups = Object.freeze([
   }
 ]);
 
+const visibleObjectiveIds = computed(() => objectiveMetricIds.filter(id =>
+  props.evaluationSource || showOrdinaryMetric(id, metricById(id))));
+const displayedMetricGroups = computed(() => coreMetricGroups.map(group => ({
+  ...group,
+  metricIds: group.metricIds.filter(id => props.evaluationSource || showOrdinaryMetric(id, metricById(id)))
+})).filter(group => props.evaluationSource || group.key === 'vehicle' || group.metricIds.length));
 const activeMetricGroup = computed(() =>
-  coreMetricGroups.find(group => group.key === activeMetricGroupKey.value) || coreMetricGroups[0]
+  displayedMetricGroups.value.find(group => group.key === activeMetricGroupKey.value) || displayedMetricGroups.value[0]
 );
 
 /** Phase 7E：从同一快照提取 INVALID 指标，不在前端推断或改写后端诊断。 */
@@ -713,7 +723,7 @@ const evaluationWarnings = computed<EvaluationWarning[]>(() => {
   }
 
   const serviceConstraint = current.metrics?.waitingServiceCompliant;
-  if (serviceConstraint?.status === 'AVAILABLE'
+  if (props.evaluationSource && serviceConstraint?.status === 'AVAILABLE'
       && serviceConstraint.value !== null
       && serviceConstraint.value < 0.5) {
     // Phase 9A-3：约束违反是业务告警，不伪装成评价系统错误，也不新增后端机器错误码。
@@ -745,20 +755,26 @@ const selectedHistorySummary = computed(() =>
 /** Phase 9C：指标选择项取所选历史的最终快照，保留当时后端契约顺序。 */
 const historyMetricOptions = computed(() => {
   const finalSnapshot = historySnapshots.value[historySnapshots.value.length - 1];
+  const samples = historySnapshots.value.length ? historySnapshots.value : [snapshot.value];
   return Object.values(finalSnapshot?.metrics || snapshot.value?.metrics || {})
-    .filter(metric => !FRONTEND_HIDDEN_METRIC_IDS.has(metric.metricId));
+    .filter(metric => !FRONTEND_HIDDEN_METRIC_IDS.has(metric.metricId) && (props.evaluationSource
+      || samples.some(sample => showOrdinaryMetric(metric.metricId, sample?.metrics?.[metric.metricId]))));
 });
 
 /** 历史运行对比同样应用前端排除项，避免已隐藏指标通过对比表再次出现。 */
 const displayedComparisonMetrics = computed(() => {
   const c = comparison.value;
   if (!c) return [];
-  const rows = c.metrics.filter(m => !FRONTEND_HIDDEN_METRIC_IDS.has(m.metricId)).map(m => {
+  const keepUnrecordedTerminal = props.evaluationSource || [c.leftFinalSnapshot, c.rightFinalSnapshot].some(s => s.contractVersion === '1.9');
+  const rows = c.metrics.filter(m => !FRONTEND_HIDDEN_METRIC_IDS.has(m.metricId) && (props.evaluationSource
+    || (m.metricId === 'terminalDeliveredTonnes' && keepUnrecordedTerminal)
+    || (showOrdinaryMetric(m.metricId, c.leftFinalSnapshot.metrics[m.metricId])
+      && showOrdinaryMetric(m.metricId, c.rightFinalSnapshot.metrics[m.metricId])))).map(m => {
     const incompatible = !canCompare(c.leftFinalSnapshot.contractVersion, c.rightFinalSnapshot.contractVersion, m.metricId)
       || (m.rightMinusLeft == null && m.leftStatus === 'AVAILABLE' && m.rightStatus === 'AVAILABLE' && m.unit !== 'boolean');
     return incompatible ? { ...m, incompatibilityReason: m.incompatibilityReason || '评价口径不兼容' } : m;
   });
-  if (!rows.some(m => m.metricId === 'terminalDeliveredTonnes')) {
+  if (keepUnrecordedTerminal && !rows.some(m => m.metricId === 'terminalDeliveredTonnes')) {
     rows.push({ metricId: 'terminalDeliveredTonnes', displayName: '末端运输吨位', unit: 't', category: 'CARGO',
       leftStatus: 'NOT_AVAILABLE', rightStatus: 'NOT_AVAILABLE', leftValue: null, rightValue: null,
       rightMinusLeft: null, relativeChangeRatio: null, incompatibilityReason: '未记录' });
@@ -773,7 +789,8 @@ const displayedHistorySnapshots = computed(() =>
 );
 
 const displayedTrendPoints = computed(() =>
-  (trend.value?.points || []).slice(-50).reverse()
+  (trend.value?.points || []).filter(point => props.evaluationSource
+    || showOrdinaryMetric(selectedTrendMetricId.value, point.metrics[selectedTrendMetricId.value])).slice(-50).reverse()
 );
 
 const selectedTrendMetricDefinition = computed(() =>
