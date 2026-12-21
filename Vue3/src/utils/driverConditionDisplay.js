@@ -1,5 +1,5 @@
 // 仅调整普通驾驶标签。最短时长按前端实际播放秒数计算，不受全局时间压缩影响。
-const DISPLAY_SPEED = 15
+const DISPLAY_SPEED = 1.5
 const MIN_VISIBLE_SECONDS = 1.5
 
 // 首批历史到达时车辆可能已经越过多个档位，只补播当前路段、当前司机的连续变化。

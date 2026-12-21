@@ -109,7 +109,7 @@ function datum(label: string, value: number, color: string, note?: string): Doma
   return { label, value, color, note };
 }
 
-export function buildDomainViewModel(snapshot: EvaluationSnapshot, key: string): DomainViewModel | null {
+export function buildDomainViewModel(snapshot: EvaluationSnapshot, key: string, ordinary = false): DomainViewModel | null {
   if (!['vehicle', 'cargo', 'task'].includes(key)) return null;
   const m = (id: string, label: string, note = '') => domainMetric(snapshot, id, label, note);
   const c = DOMAIN_COLORS;
@@ -172,7 +172,7 @@ export function buildDomainViewModel(snapshot: EvaluationSnapshot, key: string):
   if (key === 'cargo') {
     const total = m('cargoRequiredTonnes', '总运输需求吨位');
     const stages = [m('cargoUnassignedTonnes', '待分配货物吨位'), m('cargoAssignedNotLoadedTonnes', '已分配待装货吨位'), m('cargoInTransitTonnes', '运输中货物吨位'), m('cargoDeliveredTonnes', '已完成运输吨位')];
-    let primary = chart('cargo-stages', '运输需求阶段构成', '当前运行全部需求吨位。超时未运输为交叉子集，不重复计入构成。', 'stack', 't');
+    let primary = chart('cargo-stages', '运输需求阶段构成', ordinary ? '当前运行全部需求吨位。' : '当前运行全部需求吨位。超时未运输为交叉子集，不重复计入构成。', 'stack', 't');
     if (validateDependencies(primary, [total, ...stages])) {
       primary.total = total.value!;
       const rest = total.value! - stages.reduce((sum, metric) => sum + metric.value!, 0);
@@ -183,8 +183,8 @@ export function buildDomainViewModel(snapshot: EvaluationSnapshot, key: string):
         finishComposition(primary, '暂无运输需求');
       }
     }
-    const wait = waitingChart(snapshot, 'cargo-wait', '货物首次运输等待', '平均值与 P95 的样本口径不同；阈值仅用于 P95 服务等待对照。', [
-      m('cargoAverageWaitSeconds', '平均货物等待时间'), m('cargoP95WaitSeconds', 'P95 货物等待时间')], 1);
+    const wait = waitingChart(snapshot, 'cargo-wait', '货物首次运输等待', ordinary ? '平均值与 P95 的样本范围不同。' : '平均值与 P95 的样本口径不同；阈值仅用于 P95 服务等待对照。', [
+      m('cargoAverageWaitSeconds', '平均货物等待时间'), m('cargoP95WaitSeconds', 'P95 货物等待时间')], ordinary ? undefined : 1);
     return { primary, charts: [wait],
       statistics: [m('cargoUnmetTonnes', '未达成吨位'), m('cargoOverdueUntransportedTonnes', '超时未运输吨位', '尚未开始首次有载运输且等待超过服务阈值；不是交付逾期。'), m('cargoExecutedTonneKm', '实际运输吨公里')],
       ratios: [m('cargoDeliveryAchievementRatio', '运输需求达成率', '已交付吨位占当前运行全部需求吨位比例。')], sections: [] };
@@ -205,7 +205,7 @@ export function buildDomainViewModel(snapshot: EvaluationSnapshot, key: string):
   }
   return { primary,
     charts: [waitingChart(snapshot, 'task-response', '任务响应与启动等待', '两项为不同阶段的独立平均值，样本可能不同；不相加、不堆叠。', [m('taskAverageResponseSeconds', '平均任务响应时间'), m('taskAverageStartWaitSeconds', '平均启动等待时间')]),
-      waitingChart(snapshot, 'task-p95', '任务 P95 服务等待', '最早关联需求至首次实际路段推进的服务等待；与交付逾期不同。', [m('taskP95ServiceWaitSeconds', '任务 P95 服务等待时间')], 0)],
+      waitingChart(snapshot, 'task-p95', '任务 P95 服务等待', ordinary ? '从最早关联需求到首次实际路段推进的等待时间。' : '最早关联需求至首次实际路段推进的服务等待；与交付逾期不同。', [m('taskP95ServiceWaitSeconds', '任务 P95 服务等待时间')], ordinary ? undefined : 0)],
     statistics: [m('taskOverdueCount', '超时任务数', '当前仍有未交付货物且已超过其交付截止时刻的活动任务数。'), m('taskLowLoadCount', '低载任务数', '不以全部任务数推算比例。')],
     ratios: [m('taskCompletionRatio', '任务完成率', '已完成任务占当前运行全部任务比例。'), m('taskOnTimeCompletionRatio', '准时完成率', '分母为具有完整交付事实的已完成任务，不是全部任务。'), m('taskAverageLoadRatio', '任务平均载重率', '具有有效有载执行事实的任务载重率平均值。')],
     sections: [

@@ -1,0 +1,112 @@
+{
+  "artifactVersion" : "sandbox-demo-pack/v1",
+  "packId" : "developer-demo-v1",
+  "baselineId" : "roadsimulation-baseline-20260928-01",
+  "rootSeed" : "20260927",
+  "totalLoops" : 48,
+  "tickDurationSeconds" : 1800,
+  "startLocalDateTime" : "2026-01-01T00:00:00",
+  "matchingScope" : "TOTAL_RATED_PAYLOAD_ONLY",
+  "interpretation" : "D/E总额定载重接近；容积、车辆数量、司机及车型差异保留，不能归因为单一车辆大小效应。",
+  "fleets" : {
+    "demo-v1-full" : {
+      "vehicleCount" : 85,
+      "ratedPayloadTonnes" : 471.810,
+      "cargoVolumeCubicMeters" : 2039.0,
+      "vehicleIds" : [ 1, 2, 3, 4, 6, 7, 8, 9, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88 ]
+    },
+    "demo-v1-small" : {
+      "vehicleCount" : 38,
+      "ratedPayloadTonnes" : 62.950,
+      "cargoVolumeCubicMeters" : 605.5,
+      "vehicleIds" : [ 1, 2, 3, 4, 13, 14, 15, 16, 25, 26, 27, 28, 34, 35, 36, 37, 38, 39, 40, 45, 49, 50, 51, 56, 60, 61, 62, 67, 71, 72, 73, 78, 83, 84, 85, 86, 87, 88 ]
+    },
+    "demo-v1-matched" : {
+      "vehicleCount" : 8,
+      "ratedPayloadTonnes" : 62.96,
+      "cargoVolumeCubicMeters" : 132.0,
+      "vehicleIds" : [ 17, 29, 41, 46, 52, 57, 63, 68 ]
+    }
+  },
+  "pairs" : [ {
+    "left" : "a-reference",
+    "right" : "b-strategy",
+    "title" : "调度策略"
+  }, {
+    "left" : "a-reference",
+    "right" : "c-rain",
+    "title" : "持续降雨"
+  }, {
+    "left" : "a-reference",
+    "right" : "d-small",
+    "title" : "资源受限"
+  }, {
+    "left" : "d-small",
+    "right" : "e-matched",
+    "title" : "总额定载重接近的车队结构"
+  }, {
+    "left" : "a-reference",
+    "right" : "f-events",
+    "title" : "自动事件"
+  } ],
+  "files" : {
+    "scenarios/demo-v1-full.json" : "bff8e9f5e5430742c7ab37438032d7fa0b0be2bc3c7d20692e337fcfcbf1b1fc",
+    "scenarios/demo-v1-small.json" : "1823fd7a9aa06fc6292f8bde1579a81ca4ed737e2002ea0128cc335db39c75ed",
+    "scenarios/demo-v1-matched.json" : "3e8585230bd77de0642d2bd261e55d86d0050225b37ada3ca0ecdfd1983c1b6e",
+    "runs/demo-v1-a-reference.json" : "970667449f1aee7558ddf4541adb534d91d22a4b167c3446cea4c9e63f6cb60c",
+    "runs/demo-v1-b-strategy.json" : "20445e05a9b753f5baad3b74457c11d03595eda7582698579d285f10752aa213",
+    "runs/demo-v1-c-rain.json" : "ca2d3103c969ebb9140146531a9138ca188f7f9c23d815e4db69966a55c12a6c",
+    "runs/demo-v1-d-small.json" : "158f8bdcfa862532dbaceadd3798a5fb814097a014204d06ec43ddb21bc56fdc",
+    "runs/demo-v1-e-matched.json" : "97d63989a32db9e50959be3c974db51dcf8125451e4b3903977f869516c1d3a8",
+    "runs/demo-v1-f-events.json" : "fda6570a84ea93d9bf1763df9a04bcd563de0ef4a86d27b3376f5d57c1ab6446"
+  },
+  "entries" : [ {
+    "id" : "a-reference",
+    "title" : "A 参考组",
+    "scenarioKey" : "demo-v1-full",
+    "scenarioFile" : "scenarios/demo-v1-full.json",
+    "runFile" : "runs/demo-v1-a-reference.json",
+    "runSpecKey" : "demo-v1-a-reference",
+    "runSpecificationSha256" : "a04550005ca2d1b065580115292b432ab15dfec12e7c168e6b688eeb3843f0e9"
+  }, {
+    "id" : "b-strategy",
+    "title" : "B HEURISTIC策略",
+    "scenarioKey" : "demo-v1-full",
+    "scenarioFile" : "scenarios/demo-v1-full.json",
+    "runFile" : "runs/demo-v1-b-strategy.json",
+    "runSpecKey" : "demo-v1-b-strategy",
+    "runSpecificationSha256" : "758cb48453b3d8a2f0c4efe5fda72060521b5aa7469e9f17e7b9e086738465db"
+  }, {
+    "id" : "c-rain",
+    "title" : "C 持续降雨",
+    "scenarioKey" : "demo-v1-full",
+    "scenarioFile" : "scenarios/demo-v1-full.json",
+    "runFile" : "runs/demo-v1-c-rain.json",
+    "runSpecKey" : "demo-v1-c-rain",
+    "runSpecificationSha256" : "334e6979edc78917e99d5b45fb434baad95357ba92c956a65737cac10fec8b72"
+  }, {
+    "id" : "d-small",
+    "title" : "D 小载重资源受限",
+    "scenarioKey" : "demo-v1-small",
+    "scenarioFile" : "scenarios/demo-v1-small.json",
+    "runFile" : "runs/demo-v1-d-small.json",
+    "runSpecKey" : "demo-v1-d-small",
+    "runSpecificationSha256" : "48ca6790872c31474934b6c69819b541dae099eea698f7bd43c84b3ef54bccd7"
+  }, {
+    "id" : "e-matched",
+    "title" : "E 等额定载重大车",
+    "scenarioKey" : "demo-v1-matched",
+    "scenarioFile" : "scenarios/demo-v1-matched.json",
+    "runFile" : "runs/demo-v1-e-matched.json",
+    "runSpecKey" : "demo-v1-e-matched",
+    "runSpecificationSha256" : "aa6f193d506d5a841c6767e196b6b4422e007d680826a20f15d68ee699ec45cd"
+  }, {
+    "id" : "f-events",
+    "title" : "F 自动事件",
+    "scenarioKey" : "demo-v1-full",
+    "scenarioFile" : "scenarios/demo-v1-full.json",
+    "runFile" : "runs/demo-v1-f-events.json",
+    "runSpecKey" : "demo-v1-f-events",
+    "runSpecificationSha256" : "7b5864d7756713d96ed4698732fe1399040f183af500d66ebb5467d3ba923b66"
+  } ]
+}

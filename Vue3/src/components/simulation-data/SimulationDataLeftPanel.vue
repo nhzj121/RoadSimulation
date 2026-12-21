@@ -32,7 +32,7 @@
 
     <template v-else>
 
-      <section class="data-left-panel__section data-left-panel__trend" aria-labelledby="capacity-trend-title">
+      <section v-if="!ordinary || viewModel.trend.availablePointCount" class="data-left-panel__section data-left-panel__trend" aria-labelledby="capacity-trend-title">
         <div class="data-left-panel__section-title">
           <div>
             <span>本页已采集 · 缺轮断线</span>
@@ -82,6 +82,7 @@ import { buildSimulationDataLeftViewModel } from '../../utils/simulationDataLeft
 
 // Phase 6：左栏只负责展示与图表；共享轮询由父级工作区持有。
 const props = withDefaults(defineProps<{
+  ordinary?: boolean;
   feedState: SimulationEvaluationFeedState;
   trendSnapshots: EvaluationSnapshot[];
   visible?: boolean;
@@ -175,7 +176,7 @@ async function renderChart(): Promise<void> {
         axisLabel: { formatter: '{value}%', fontSize: 10 },
         splitLine: { lineStyle: { color: '#edf0f5' } }
       },
-      series: trend.series.map(item => ({
+      series: trend.series.filter(item => !props.ordinary || item.data.some(value => Number.isFinite(value))).map(item => ({
         name: item.name,
         type: 'line',
         smooth: false,

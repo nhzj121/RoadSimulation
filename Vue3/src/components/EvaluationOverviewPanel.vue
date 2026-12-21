@@ -74,27 +74,7 @@
         </article>
       </div>
 
-      <section class="evaluation-overview__constraint" :class="constraintClass">
-        <div class="evaluation-overview__constraint-head">
-          <div>
-            <span>服务约束</span>
-            <strong>{{ serviceConstraintText }}</strong>
-          </div>
-          <small>阈值 {{ formatSeconds(snapshot.thresholds.maxServiceWaitSeconds) }}</small>
-        </div>
-        <div class="evaluation-overview__constraint-values">
-          <div>
-            <span>货物 P95</span>
-            <strong>{{ formatMetric(metricById('cargoP95WaitSeconds')) }}</strong>
-          </div>
-          <div>
-            <span>任务 P95</span>
-            <strong>{{ formatMetric(metricById('taskP95ServiceWaitSeconds')) }}</strong>
-          </div>
-        </div>
-      </section>
-
-      <section class="evaluation-overview__trend">
+      <section v-if="objectiveMetricIds.length" class="evaluation-overview__trend">
         <div class="evaluation-overview__section-head">
           <div>
             <span>本次打开期间的快照趋势</span>
@@ -159,8 +139,9 @@
 </template>
 
 <script setup lang="ts">
-import {chartNumber, objectiveIds as objectiveMetricIds, objectiveName, direction, objectiveText, objectiveStatus} from '../utils/evaluationObjectives'
-import { computed, onMounted, onUnmounted, ref } from 'vue';
+import {chartNumber, objectiveIds, objectiveName, direction, objectiveText, objectiveStatus} from '../utils/evaluationObjectives'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
+import { showOrdinaryMetric } from '../utils/temporaryDisplaySettings';
 import { ElButton } from 'element-plus';
 import { fetchLatestEvaluationSnapshot, isEvaluationRequestCanceled } from '../api/evaluationApi';
 import type { EvaluationMetricValue, EvaluationSnapshot } from '../types/evaluation';
@@ -183,31 +164,10 @@ function metricById(metricId: string): EvaluationMetricValue | null {
   return snapshot.value?.metrics?.[metricId] || null;
 }
 
-function formatMetric(metric: EvaluationMetricValue | null): string {
-  if (!metric || metric.status !== 'AVAILABLE' || metric.value === null) return '--';
-  if (metric.unit === 'ratio') {
-    return `${new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 2 }).format(metric.value * 100)}%`;
-  }
-  if (metric.unit === 'boolean') return metric.value >= 0.5 ? '满足' : '不满足';
-  const digits = ['vehicle', 'task', 'road', 'event'].includes(metric.unit) ? 0 : 2;
-  return `${new Intl.NumberFormat('zh-CN', { maximumFractionDigits: digits }).format(metric.value)} ${metric.unit}`;
-}
-
-function formatSeconds(value: number): string {
-  return `${new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 0 }).format(value)} s`;
-}
-
-function metricStatusText(metric: EvaluationMetricValue | null): string {
-  if (!metric) return '字段缺失';
-  return ({
-    AVAILABLE: '可用',
-    NOT_AVAILABLE: '暂不可用',
-    NOT_SUPPORTED: '不支持',
-    NOT_APPLICABLE: '不适用',
-    INVALID: '无效'
-  })[metric.status];
-}
-
+const objectiveMetricIds = computed(() => objectiveIds.filter(id => showOrdinaryMetric(id, metricById(id))));
+watch(objectiveMetricIds, ids => {
+  if (!ids.includes(selectedTrendMetricId.value)) selectedTrendMetricId.value = ids[0] || '';
+});
 function metricCardClass(metric: EvaluationMetricValue | null): string {
   return `evaluation-overview__objective--${(metric?.status || 'MISSING').toLowerCase().replace('_', '-')}`;
 }
@@ -291,20 +251,6 @@ const connectionClass = computed(() => ({
   'evaluation-overview__connection--waiting': waitingForSnapshot.value && !networkError.value
 }));
 
-const serviceConstraint = computed(() => metricById('waitingServiceCompliant'));
-const serviceConstraintText = computed(() => {
-  const metric = serviceConstraint.value;
-  if (!metric || metric.status !== 'AVAILABLE' || metric.value === null) return metricStatusText(metric);
-  return metric.value >= 0.5 ? '满足' : '不满足';
-});
-const constraintClass = computed(() => {
-  const metric = serviceConstraint.value;
-  if (!metric || metric.status !== 'AVAILABLE' || metric.value === null) return 'evaluation-overview__constraint--unknown';
-  return metric.value >= 0.5
-    ? 'evaluation-overview__constraint--ok'
-    : 'evaluation-overview__constraint--warning';
-});
-
 interface OverviewWarning {
   key: string;
   level: 'error' | 'warning';
@@ -312,21 +258,17 @@ interface OverviewWarning {
   detail: string;
 }
 
-/**
- * 地图侧只做紧凑提示：机器错误码和服务约束均直接读取后端快照，
- * 不在此处推断错误原因，也不重新计算 P95。
- */
 const overviewWarnings = computed<OverviewWarning[]>(() => {
   const current = snapshot.value;
   if (!current) return [];
   const knownTitles: Record<string, string> = {
-    EVALUATION_INVALID_FACT: '评价事实无效',
-    EVALUATION_READY_METRIC_UNAVAILABLE: '已就绪指标缺失',
     EVALUATION_FACT_COLLECTION_FAILED: '评价事实采集失败',
     EVALUATION_HISTORY_PERSIST_FAILED: '评价历史保存失败',
     TRANSPORT_PROGRESS_ASSIGNMENT_FAILED: '部分运输任务推进失败'
   };
-  const warnings = current.errorCodes.map((code): OverviewWarning => ({
+  return current.errorCodes
+    .filter(code => code !== 'EVALUATION_READY_METRIC_UNAVAILABLE' && code !== 'EVALUATION_INVALID_FACT')
+    .map((code): OverviewWarning => ({
     key: code,
     level: code.startsWith('EVALUATION_') && code !== 'EVALUATION_HISTORY_PERSIST_FAILED'
       ? 'error'
@@ -334,16 +276,6 @@ const overviewWarnings = computed<OverviewWarning[]>(() => {
     title: knownTitles[code] || '未分类运行警告',
     detail: code
   }));
-  const constraint = current.metrics?.waitingServiceCompliant;
-  if (constraint?.status === 'AVAILABLE' && constraint.value !== null && constraint.value < 0.5) {
-    warnings.push({
-      key: 'WAITING_SERVICE_CONSTRAINT_VIOLATED',
-      level: 'warning',
-      title: 'P95 服务等待超过阈值',
-      detail: `阈值 ${formatSeconds(current.thresholds.maxServiceWaitSeconds)}，详细数值见下方服务约束。`
-    });
-  }
-  return warnings;
 });
 
 interface TrendSample {
@@ -446,7 +378,6 @@ function readErrorMessage(error: unknown): string {
 .evaluation-overview__header,
 .evaluation-overview__run,
 .evaluation-overview__objective-head,
-.evaluation-overview__constraint-head,
 .evaluation-overview__section-head,
 .evaluation-overview__footer {
   display: flex;
@@ -536,7 +467,6 @@ function readErrorMessage(error: unknown): string {
   white-space: nowrap;
 }
 
-.evaluation-overview__constraint,
 .evaluation-overview__trend {
   margin-top: 10px;
   padding: 12px;
@@ -544,18 +474,7 @@ function readErrorMessage(error: unknown): string {
   border-radius: 10px;
   background: #fff;
 }
-.evaluation-overview__constraint { border-left: 4px solid #67c23a; }
-.evaluation-overview__constraint--warning { border-left-color: #e6a23c; background: #fffaf0; }
-.evaluation-overview__constraint--unknown { border-left-color: #a8b1bd; }
-.evaluation-overview__constraint-head span,
 .evaluation-overview__section-head span { color: #59697d; font-size: 12px; font-weight: 700; }
-.evaluation-overview__constraint-head > div { display: grid; gap: 3px; }
-.evaluation-overview__constraint-head > div strong { font-size: 17px; }
-.evaluation-overview__constraint-head > small { color: #7b8797; font-size: 11px; }
-.evaluation-overview__constraint-values { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; }
-.evaluation-overview__constraint-values div { padding: 8px; border-radius: 7px; background: rgba(242,246,252,.85); }
-.evaluation-overview__constraint-values span { display: block; color: #7b8797; font-size: 10px; }
-.evaluation-overview__constraint-values strong { display: block; margin-top: 4px; font-size: 13px; font-variant-numeric: tabular-nums; }
 
 .evaluation-overview__section-head { align-items: flex-start; }
 .evaluation-overview__section-head > div { display: grid; gap: 2px; }

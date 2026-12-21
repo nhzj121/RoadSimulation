@@ -26,22 +26,34 @@ import java.util.Objects;
 public class DriverConditionService {
     private static final int INTERVAL_SECONDS = 1800;
     private static final int REST_MINUTES = 30;
+    private static final int STAY_DECREMENT = 8;
 
     public enum Condition {
-        ENERGETIC(30, 0), NORMAL(20, 5), TIRED(25, 25), EXHAUSTED(0, 70), RESTING(0, 0);
+        // 基础恶化概率、基础休息概率、每次保持后分给休息的百分点。其余增量分给恶化。
+        ENERGETIC(30, 0, 0), NORMAL(20, 5, 2), TIRED(25, 25, 2),
+        EXHAUSTED(0, 70, STAY_DECREMENT), RESTING(0, 0, 0);
 
         private final int worsenPercent;
         private final int restPercent;
+        private final int restIncrement;
+        private final int maxAdjustments;
 
-        Condition(int worsenPercent, int restPercent) {
+        Condition(int worsenPercent, int restPercent, int restIncrement) {
             this.worsenPercent = worsenPercent;
             this.restPercent = restPercent;
+            this.restIncrement = restIncrement;
+            // 只扣完整的 8 个百分点，至少留下 1 个百分点。四档实际下限为 6、3、2、6。
+            int stayPercent = 100 - worsenPercent - restPercent;
+            this.maxAdjustments = (stayPercent - 1) / STAY_DECREMENT;
         }
 
-        Condition decide(double draw) {
+        Condition decide(double draw, long unchangedDecisions) {
             if (this == RESTING) throw new IllegalStateException("Rest is timed");
-            if (draw < restPercent / 100.0) return RESTING;
-            if (draw < (restPercent + worsenPercent) / 100.0) return values()[ordinal() + 1];
+            int steps = (int) Math.min(unchangedDecisions, maxAdjustments);
+            int rest = restPercent + steps * restIncrement;
+            int worsen = worsenPercent + steps * (STAY_DECREMENT - restIncrement);
+            if (draw < rest / 100.0) return RESTING;
+            if (draw < (rest + worsen) / 100.0) return values()[ordinal() + 1];
             return this;
         }
 
@@ -52,12 +64,13 @@ public class DriverConditionService {
 
     public record Snapshot(Condition state, LocalDateTime restUntil) {}
 
-    private record State(Condition state, long remainder, long decisions, LocalDateTime restUntil) {
-        static final State INITIAL = new State(Condition.ENERGETIC, 0, 0, null);
+    private record State(Condition state, long remainder, long decisions, long unchangedDecisions,
+                         LocalDateTime restUntil) {
+        static final State INITIAL = new State(Condition.ENERGETIC, 0, 0, 0, null);
 
         State at(LocalDateTime time) {
             return restUntil != null && !time.isBefore(restUntil)
-                    ? new State(Condition.ENERGETIC, remainder, decisions, null) : this;
+                    ? new State(Condition.ENERGETIC, remainder, decisions, 0, null) : this;
         }
     }
 
@@ -156,16 +169,20 @@ public class DriverConditionService {
                 || leg.getToNode().getActionType() != AssignmentNode.NodeActionType.PASS_BY);
         long seconds = before.remainder() + drivingSeconds;
         long decisions = before.decisions();
+        long unchangedDecisions = before.unchangedDecisions();
         Condition condition = before.state();
         // 普通仿真每轮最多驾驶 1800 秒。恰好到站时优先处理到站恢复，不追加路边停车。
         if (seconds >= INTERVAL_SECONDS) {
             seconds -= INTERVAL_SECONDS;
-            Condition choice = condition.decide(draw(id, decisions++));
+            Condition choice = condition.decide(draw(id, decisions++), unchangedDecisions);
             if (!arrival || choice != Condition.RESTING) condition = choice;
+            unchangedDecisions = condition == before.state() ? unchangedDecisions + 1 : 0;
         }
         Condition decision = condition;
         if (arrival) condition = condition.recoverOne();
-        State after = new State(condition, seconds, decisions,
+        // 恶化后同轮到站恢复也算发生过变化。已经充沛且未变档的到站保留计数。
+        if (condition != decision) unchangedDecisions = 0;
+        State after = new State(condition, seconds, decisions, unchangedDecisions,
                 condition == Condition.RESTING ? tick.tickEnd().plusMinutes(REST_MINUTES) : null);
         trackProgress(run, task, leg, tick, drivingSeconds, before.state(), decision, after);
         // 每个任务独立提交，失败回滚时不得消耗判定次数或提前改变司机状态。

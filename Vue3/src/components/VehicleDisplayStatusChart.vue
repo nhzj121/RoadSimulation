@@ -15,7 +15,7 @@
 import { computed, ref } from 'vue';
 import EvaluationDomainChart from './EvaluationDomainChart.vue';
 import type { DomainChartModel } from '../utils/evaluationDomainPresentation';
-import { buildVisibleVehicleChart, type VisibleVehicleDisplay } from '../utils/simulationWorkspacePresentation';
+import { buildVisibleVehicleChart, ordinaryVehicleChart, type VisibleVehicleDisplay } from '../utils/simulationWorkspacePresentation';
 import { createVehicleActivityWindow } from '../utils/vehicleActivityPresentation';
 
 // 仅消费父页面已存在的车辆投影与活动窗口；不注册第二份观察者、不获取业务数据。
@@ -27,8 +27,10 @@ const props = withDefaults(defineProps<{
 }>(), { visibleVehicles: () => [], visible: true });
 const mode = ref<'current' | 'activity'>('current');
 const emptyActivity = createVehicleActivityWindow().chart(0);
-const selectedChart = computed(() => mode.value === 'current'
-  ? buildVisibleVehicleChart(props.visibleVehicles) : props.activityChart || emptyActivity);
+const selectedChart = computed(() => {
+  const chart = mode.value === 'current' ? buildVisibleVehicleChart(props.visibleVehicles) : props.activityChart || emptyActivity;
+  return props.recorded ? chart : ordinaryVehicleChart(chart);
+});
 </script>
 
 <style scoped>

@@ -165,6 +165,8 @@
             </div>
             <div class="panel-section">
               <RandomEventPanel
+                  ref="randomEventPanel"
+                  :resetting="resetInProgress"
                   :active-events="monitorActiveEvents"
                   :display-events="[...manualDisplayEvents.values()]"
                   :pending-events="[...pendingServiceDelays.values()]"
@@ -178,6 +180,7 @@
 
         </div>
         <SimulationDataLeftPanel
+            ordinary
             v-if="isDataWorkspace && activeMainView === 'map'"
             :feed-state="simulationDataFeedState"
             :trend-snapshots="simulationDataTrendSnapshots"
@@ -347,6 +350,7 @@
         <SimulationDataBottomPanel
             v-if="activeMainView === 'map' && isDataWorkspace"
             class="map-data-bottom-panel"
+            :ordinary-events="randomEventPanel?.eventRows ?? []"
             :state="simulationSessionRecords"
             :feed-state="simulationDataFeedState"
             :trend-snapshots="simulationDataTrendSnapshots"
@@ -413,12 +417,12 @@
                       <span>{{ driverLabel(v, driverStatusMap) }}</span>
                       <DriverCondition :condition="v.driverCondition" :previous="v.previousCondition" />
                     </div>
-                    <div v-if="!v.displayOnly" class="vehicle-mini-metrics">
-                      <span>载重 {{ v.currentLoad?.toFixed(1) || '0.0' }}/{{ v.maxLoadCapacity?.toFixed(1) || '0.0' }}t</span>
+                    <div class="vehicle-mini-metrics">
+                      <span>载重 {{ formatVehicleMeasurement(v.currentLoad, v.displayOnly) }}/{{ formatVehicleMeasurement(v.maxLoadCapacity, v.displayOnly) }}t</span>
                       <div class="progress-bar mini-progress">
                         <div class="progress-fill load-progress" :style="{ width: `${v.loadPercentage || 0}%` }"></div>
                       </div>
-                      <span>载容 {{ v.currentVolume?.toFixed(1) || '0.0' }}/{{ v.maxVolumeCapacity?.toFixed(1) || '0.0' }}m³</span>
+                      <span>载容 {{ formatVehicleMeasurement(v.currentVolume, v.displayOnly) }}/{{ formatVehicleMeasurement(v.maxVolumeCapacity, v.displayOnly) }}m³</span>
                       <div class="progress-bar mini-progress">
                         <div class="progress-fill volume-progress" :style="{ width: `${v.volumePercentage || 0}%` }"></div>
                       </div>
@@ -5918,15 +5922,21 @@ const restIsPrimary = (driver, status) => isDriverResting(driver)
     && !['BREAKDOWN', 'SCRAPPED', 'RESERVED_REPLACEMENT'].includes(status);
 const driverForTask = task => withPlayedCondition(
     displayDriver(driverDisplay.value, task), task, driverPlayback.current(task));
-function replacementDriver(vehicle) {
-  return vehicle.phase === 'HANDED_OFF'
-      ? driverForTask({ assignmentId: vehicle.assignmentId, vehicleId: vehicle.id, handedOff: true })
-      : currentDriver(null);
+function replacementDriver(vehicle, row) {
+  const spare = currentDriver({ driverId: row?.spareDriverId, driverName: row?.spareDriverName });
+  if (vehicle.phase !== 'HANDED_OFF') return spare;
+
+  // 监控和驾驶回放可能晚于交接响应。只用本次接替司机补全身份，保留明确的解绑和换人。
+  const driver = driverForTask({ assignmentId: vehicle.assignmentId, vehicleId: vehicle.id, handedOff: true });
+  if (driver.unassigned || driver.driverName) return driver;
+  if (driver.driverId == null) return spare;
+  return String(driver.driverId) === String(spare.driverId) ? { ...driver, driverName: spare.driverName } : driver;
 }
 const monitorVehicles = reactive([]);
 const monitorLinks = reactive([]);
 const monitorActiveEvents = reactive([]);
 const manualDisplayEvents = reactive(new Map());
+const randomEventPanel = ref(null);
 const pendingServiceDelays = reactive(new Map());
 const manualDisplayHistory = ref([]);
 const monitorWeather = ref(null);
@@ -5942,12 +5952,13 @@ let finishedReplacementAssignments = new Set();
 const replacementDisplay = reactive(new Map());
 const floatingReplacement = computed(() => replacementDisplay.get(floatingVehicleInfo.replacementEventId));
 
-function openReplacementDetails(eventId, center = false) {
+function openReplacementDetails(eventId, fromPanel = false) {
   // Both entry points follow the playback event, even if the spare has another backend assignment.
   const replacement = replacementDisplay.get(eventId);
   if (!replacement) return;
-  if (center) replacement.focus();
-  return openVehicleFloatingInfo(replacement, { replacementEventId: eventId });
+  return openVehicleFloatingInfo(replacement, {
+    replacementEventId: eventId, source: fromPanel ? 'panel' : 'marker'
+  });
 }
 
 function ownsReplacementRoute(assignmentId) {
@@ -6037,11 +6048,12 @@ function createReplacementOverlay(event, snapshot) {
         : legIndex === null ? (loaded ? '接替装货' : '到场交接')
         : status === 'LOADING' ? '装货中' : status === 'UNLOADING' ? '卸货中' : '接替续运';
     replacementDisplay.set(row.eventId, {
-      replacementEventId: row.eventId, originalPlate: row.originalPlate || `车辆 ${row.originalVehicleId}`,
+      replacementEventId: row.eventId, attemptId: row.attemptId,
+      originalPlate: row.originalPlate || `车辆 ${row.originalVehicleId}`,
       id: row.spareVehicleId, licensePlate: row.sparePlate, assignmentId: row.assignmentId, status,
       phase: row.phase, task, snapshot, legIndex, loaded, actionDescription,
       currentAssignment: `运输任务 ${row.assignmentId}`,
-      focus: () => map?.setCenter(spare.getPosition())
+      getMarkerPosition: () => spare?.getPosition()
     });
   };
   return {
@@ -6328,18 +6340,23 @@ function findFloatingAssignmentSupplement(routeAssignment, vehicleId) {
   ) || null;
 }
 
-function projectReplacementVehicleDetails(replacement) {
+function projectReplacementVehicleDetails(replacement, row) {
   const { id, assignmentId, licensePlate, status, phase, task, snapshot, legIndex, loaded } = replacement;
   const isApproaching = phase === 'EN_ROUTE';
   const monitorTask = monitorAssignments.find(item => String(item.assignmentId) === String(assignmentId));
   const assigned = phase === 'HANDED_OFF' ? findFloatingAssignmentSupplement(replacement, id) : null;
   const vehicle = monitorVehicles.find(item => String(item.vehicleId) === String(id));
-  const detail = floatingVehicleInfo.vehicleDetail;
+  const detail = floatingVehicleInfo.replacementEventId === replacement.replacementEventId
+      ? floatingVehicleInfo.vehicleDetail : null;
   const stageIndex = snapshot.nextStopIndex + (legIndex ?? 0);
   const leg = snapshot.remaining[legIndex ?? 0];
   const nodes = task.nodes;
   const quantity = pickFloatingQuantity(task.quantity, monitorTask?.quantity);
   const cargoAmount = (unitAmount) => !loaded ? 0 : unitAmount == null || quantity == null ? null : Number(unitAmount) * Number(quantity);
+  const currentLoad = isApproaching ? 0 : snapshot.vrp ? leg?.loadBefore : cargoAmount(task.goodsWeightPerUnit);
+  const currentVolume = isApproaching ? 0 : snapshot.vrp ? leg?.volumeBefore : cargoAmount(task.goodsVolumePerUnit);
+  const maxLoadCapacity = firstDefined(row?.spareMaxLoadCapacity, detail?.maxLoadCapacity, vehicle?.maxLoadCapacity, assigned?.maxLoadCapacity);
+  const maxVolumeCapacity = firstDefined(row?.spareMaxVolumeCapacity, detail?.cargoVolume, vehicle?.maxVolumeCapacity, assigned?.maxVolumeCapacity);
   const startPOI = pickFloatingText(task.startPOIName, monitorTask?.startPOIName);
   const endPOI = pickFloatingText(task.endPOIName, monitorTask?.endPOIName);
   const from = isApproaching ? '接替车辆当前位置'
@@ -6355,24 +6372,34 @@ function projectReplacementVehicleDetails(replacement) {
       routeName: pickFloatingText(task.routeName, monitorTask?.routeName),
       goodsName: pickFloatingText(task.goodsName, monitorTask?.goodsName), quantity,
       startPOIName: from, endPOIName: to,
-      ...replacementDriver(replacement),
+      ...replacementDriver(replacement, row),
       vrp: snapshot.vrp, nodes
     },
     vehicleInfo: {
       vehicleId: id, licensePlate, actionDescription, currentAssignment: replacement.currentAssignment,
-      currentLoad: isApproaching ? 0 : snapshot.vrp ? leg?.loadBefore : cargoAmount(task.goodsWeightPerUnit),
-      currentVolume: isApproaching ? 0 : snapshot.vrp ? leg?.volumeBefore : cargoAmount(task.goodsVolumePerUnit),
-      maxLoadCapacity: firstDefined(detail?.maxLoadCapacity, vehicle?.maxLoadCapacity, assigned?.maxLoadCapacity),
-      maxVolumeCapacity: firstDefined(detail?.cargoVolume, vehicle?.maxVolumeCapacity, assigned?.maxVolumeCapacity),
+      currentLoad, currentVolume, maxLoadCapacity, maxVolumeCapacity,
+      loadPercentage: calculateUsagePercent(currentLoad, maxLoadCapacity),
+      volumePercentage: calculateUsagePercent(currentVolume, maxVolumeCapacity),
       vrpProgress: snapshot.vrp ? { currentStageIndex: stageIndex, carriedCount: isApproaching ? 0 : leg?.carriedBefore } : null
     }
   };
 }
 
+// 同一事件重选备用车时会更换 attemptId，旧画面不能读取新一轮预留信息。
+const replacementDetails = computed(() => {
+  const rows = new Map(manualReplacement.rows.value.map(row => [row.eventId, row]));
+  const details = new Map();
+  for (const [eventId, vehicle] of replacementDisplay) {
+    const row = rows.get(eventId);
+    const matches = row && row.attemptId === vehicle.attemptId && row.spareVehicleId === vehicle.id;
+    details.set(eventId, projectReplacementVehicleDetails(vehicle, matches ? row : null));
+  }
+  return details;
+});
+
 const floatingVehicleLiveDisplay = computed(() => {
   if (floatingVehicleInfo.replacementEventId !== null) {
-    const replacement = floatingReplacement.value;
-    return replacement ? projectReplacementVehicleDetails(replacement) : {};
+    return replacementDetails.value.get(floatingVehicleInfo.replacementEventId) || {};
   }
   const cachedAssignment = floatingVehicleInfo.assignment || {};
   const cachedInfo = floatingVehicleInfo.vehicleInfo || {};
@@ -6515,9 +6542,11 @@ const toFiniteNumber = (value, fallback = 0) => {
 
 const formatNumber = (value, digits = 1) => toFiniteNumber(value, 0).toFixed(digits);
 
-const formatFloatingVehicleMeasurement = value =>
-    floatingVehicleInfo.replacementEventId !== null && (value == null || !Number.isFinite(Number(value)))
+const formatVehicleMeasurement = (value, replacement) =>
+    replacement && (value == null || !Number.isFinite(Number(value)))
         ? '-' : formatNumber(value);
+const formatFloatingVehicleMeasurement = value =>
+    formatVehicleMeasurement(value, floatingVehicleInfo.replacementEventId !== null);
 
 const calculateUsagePercent = (current, max) => {
   const maxValue = toFiniteNumber(max, 0);
@@ -7657,7 +7686,8 @@ const vehicleMonitorDisplayVehicles = computed(() => {
   for (const vehicle of replacementDisplay.values()) {
     const id = String(vehicle.id);
     if (faultedIds.has(id) || displayedVehicleIds.has(id)) continue;
-    projectedVehicles.push({ ...vehicle, ...replacementDriver(vehicle), displayOnly: true });
+    const { assignment, vehicleInfo } = replacementDetails.value.get(vehicle.replacementEventId);
+    projectedVehicles.push({ ...vehicle, ...assignment, ...vehicleInfo, displayOnly: true });
     displayedVehicleIds.add(id);
   }
   activeRoutes.value.forEach(routeData => {
@@ -8106,6 +8136,39 @@ const stopFloatingVehicleInfoDrag = () => {
   window.removeEventListener('pointercancel', stopFloatingVehicleInfoDrag);
 };
 
+// 仅在点击车辆列表时定位一次。详情窗覆盖地图，固定监控栏也可能与地图重叠。
+const panToVehicleFromMonitor = (vehicleId, replacementEventId) => {
+  const bounds = document.getElementById('container')?.getBoundingClientRect();
+  const details = vehicleFloatingInfoWindowRef.value?.getBoundingClientRect();
+  if (!map || mapViewDisposed || !bounds?.width || !bounds.height || !details) return;
+
+  const position = normalizeMapPosition(replacementEventId === null
+      ? getVehicleMarkerForDisplay(vehicleId)?.getPosition?.()
+      : replacementDisplay.get(replacementEventId)?.getMarkerPosition());
+  if (!position || !position.every(Number.isFinite)) {
+    ElMessage.warning('当前车辆暂无可定位的地图位置');
+    return;
+  }
+
+  const panel = vehiclePanelScroll.value?.closest('.right-side-panel--operation')?.getBoundingClientRect();
+  const right = Math.min(bounds.right, panel?.left ?? bounds.right);
+  if (right <= bounds.left) return;
+  const left = details.right < right ? details.right : bounds.left;
+  const targetX = (left + right) / 2 - bounds.left;
+  // 由车标的实时像素位置反推新中心，保持当前比例，避免调用自动放大的任务定位逻辑。
+  try {
+    const pixel = map.lngLatToContainer(position);
+    const center = map.containerToLngLat(new AMapLib.Pixel(
+        (pixel.x ?? pixel.getX()) + bounds.width / 2 - targetX, pixel.y ?? pixel.getY()
+    ));
+    map.setCenter(center, false, 180);
+  } catch (error) {
+    // 视角调整失败也要继续展示车辆详情。
+    console.warn('车辆地图定位失败', error);
+    ElMessage.warning('暂时无法定位车辆，请稍后重试');
+  }
+};
+
 const openVehicleFloatingInfo = async (source, options = {}) => {
   const vehicleId = getVehicleIdFromFloatingSource(source);
   if (!vehicleId) {
@@ -8131,6 +8194,7 @@ const openVehicleFloatingInfo = async (source, options = {}) => {
   await nextTick();
   if (!isCurrentRequest()) return;
   resetFloatingVehicleInfoPosition();
+  if (options.source === 'panel') panToVehicleFromMonitor(vehicleId, replacementEventId);
 
   let vehicleDetail = null;
   try {

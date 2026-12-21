@@ -58,54 +58,21 @@
       </div>
     </div>
 
-    <div v-if="pendingEvents.length" class="active-event-list" aria-label="下一站作业预设">
-      <div v-for="event in pendingEvents" :key="event.eventId" class="active-event-item service-preset">
-        <strong>已预设 · {{ event.eventTypeText }}</strong>
-        <ElButton size="small" @click="emit('cancel-preset', event)">取消预设</ElButton>
-        <small>{{ event.licensePlate }} · 下一站 {{ event.serviceStop.poiName }}</small>
-        <small>到站后延误 {{ event.durationSeconds / 60 }} 分钟（播放时间）</small>
-      </div>
-    </div>
-    <div v-if="activeEvents.length" class="active-event-list">
-      <div v-for="event in activeEvents" :key="event.eventId" class="active-event-item">
-        <strong>{{ event.eventTypeText }}</strong>
-        <span>{{ event.licensePlate }}</span>
-        <small v-if="event.eventType === 'VEHICLE_BREAKDOWN'">{{ describeBreakdown(event) }}</small>
-        <small>已持续 {{ formatDelay(event.delaySeconds) }} · 结束 {{ formatTime(event.plannedEndTime) }}</small>
-      </div>
-    </div>
-    <div v-if="displayEvents.length" class="active-event-list">
-      <div v-for="event in displayEvents" :key="event.eventId" class="active-event-item">
-        <strong>手动{{ event.eventTypeText }}</strong>
-        <span>{{ event.licensePlate || `车辆${event.vehicleId}` }}</span>
-        <small v-if="event.serviceStop" class="service-stop">{{ event.serviceStop.poiName }}</small>
-        <small>剩余 {{ displayEventDuration(event.remainingSeconds) }}（播放时间）</small>
-      </div>
-    </div>
-    <div v-if="replacementEvents.length" class="active-event-list">
-      <div v-for="event in replacementEvents" :key="event.eventId" class="active-event-item replacement-event">
-        <strong>手动故障 · 需要换车</strong>
-        <span>{{ event.stage }}</span>
-        <small>故障车辆　{{ event.licensePlate }}</small>
-        <small>接替车辆　{{ event.spare || '待分配' }}</small>
-        <small v-if="event.error" class="replacement-error">{{ event.error }}</small>
+    <div v-if="currentRows.length" class="active-event-list">
+      <div v-for="row in currentRows" :key="row.id" class="active-event-item"
+           :class="{ 'service-preset': row.state === 'pending', 'replacement-event': row.replacement }">
+        <strong>{{ row.preset ? '已预设 · ' : '' }}{{ row.title }}</strong>
+        <ElButton v-if="row.preset" size="small" @click="emit('cancel-preset', row.preset)">取消预设</ElButton>
+        <span>{{ row.vehicle }}</span>
+        <small class="service-stop">{{ row.detail }}</small>
       </div>
     </div>
     <div v-if="!activeCount" class="event-empty">当前无活跃事件</div>
-    <div v-if="recentEvents.length" class="recent-event-list" aria-label="最近故障结果">
-      <strong>最近故障结果</strong>
-      <div v-for="event in recentEvents" :key="event.eventId" class="recent-event-item">
-        <span>{{ event.licensePlate || `车辆${event.vehicleId}` }}</span>
-        <small>{{ event.description }}</small>
-        <small>{{ formatTime(event.resolvedTime || event.plannedEndTime) }}</small>
-      </div>
-    </div>
-    <div v-if="displayHistory.length" class="recent-event-list" aria-label="本次会话手动事件">
-      <strong>本次会话手动事件</strong>
-      <div v-for="event in displayHistory" :key="event.eventId" class="recent-event-item">
-        <span>{{ event.licensePlate || `车辆${event.vehicleId}` }}<template v-if="event.spare"> → {{ event.spare }}</template></span>
-        <small>{{ event.eventTypeText }} · {{ event.result || (event.reason === 'ELAPSED' ? '已结束' : '随任务结束') }}</small>
-        <small v-if="event.serviceStop">{{ event.serviceStop.poiName }} · 已延误 {{ displayEventDuration(event.elapsedSeconds) }}</small>
+    <div v-if="finishedRows.length" class="recent-event-list" aria-label="已结束的随机事件">
+      <strong>最近结束的事件</strong>
+      <div v-for="row in finishedRows" :key="row.id" class="recent-event-item">
+        <span>{{ row.vehicle }} · {{ row.title }}</span>
+        <small>{{ row.detail }}</small>
       </div>
     </div>
   </ElCard>
@@ -115,7 +82,7 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { ElButton, ElCard, ElInputNumber, ElMessage, ElOption, ElSelect, ElTag } from 'element-plus'
 import { randomEventApi } from '../api/randomEventApi'
-import { activeEventSignature, createEventHistoryTransitionHandler, describeBreakdown, recentBreakdownRows, validateRandomEventInput } from '../utils/breakdownPresentation'
+import { activeEventSignature, createEventHistoryTransitionHandler, describeBreakdown, validateRandomEventInput } from '../utils/breakdownPresentation'
 import { vehicleStatusPresentation } from '../utils/vehicleStatusPresentation'
 import { displayEventDuration } from '../utils/manualVehicleDisplayEvent'
 
@@ -127,6 +94,7 @@ const props = defineProps({
   replacementEvents: { type: Array, default: () => [] },
   displayHistory: { type: Array, default: () => [] },
   disabled: { type: Boolean, default: false },
+  resetting: { type: Boolean, default: false },
   readOnly: { type: Boolean, default: false }
 })
 const emit = defineEmits(['triggered', 'cancel-preset'])
@@ -138,17 +106,64 @@ const rescueWaitMinutes = ref(30)
 const repairMinutes = ref(60)
 const replacementWaitMinutes = ref(60)
 const submitting = ref(false)
-const activeCount = computed(() => props.activeEvents.length + props.displayEvents.length + props.replacementEvents.length)
-const recordedBreakdowns = ref([])
-const recentEvents = computed(() => {
-  // The backend may resolve a breakdown at handoff, before visual playback finishes.
-  const manualIds = new Set([...props.replacementEvents, ...props.displayHistory]
-    .filter(event => event.replacement).map(event => String(event.eventId)))
-  return recordedBreakdowns.value.filter(event => !manualIds.has(String(event.eventId))).slice(0, 5)
+// 左栏常驻，底部复用同一份展示记录。手动换车在后端也有事件 ID，优先采用续播阶段。
+const resolvedEvents = ref([])
+const eventRows = computed(() => {
+  const rows = new Map()
+  function add(event, state, title, detail, extra = {}) {
+    const id = String(event.eventId)
+    if (rows.has(id)) return
+    const plate = event.licensePlate || `车辆 ${event.vehicleId}`
+    const vehicle = event.spare ? `${plate} → ${event.spare}` : plate
+    rows.set(id, { id, state, title, vehicle, detail, ...extra })
+  }
+  const backendTitle = event => (event.triggerSource === 'MANUAL' ? '手动' : event.triggerSource === 'AUTO' ? '自动' : '') + event.eventTypeText
+  const manualHistory = new Set(props.displayHistory.map(e => String(e.eventId)))
+  for (const e of props.replacementEvents) {
+    add(e, 'active', '手动故障 · 需要换车', [e.stage, e.error].filter(Boolean).join(' · '), { replacement: true })
+  }
+  for (const e of props.displayEvents) {
+    add(e, 'active', '手动' + e.eventTypeText,
+      [e.serviceStop?.poiName, `剩余 ${displayEventDuration(e.remainingSeconds)}（播放时间）`].filter(Boolean).join(' · '))
+  }
+  for (const e of props.activeEvents) {
+    if (manualHistory.has(String(e.eventId))) continue
+    const phase = e.eventType === 'VEHICLE_BREAKDOWN' ? describeBreakdown(e) : ''
+    add(e, 'active', backendTitle(e), [phase, `已持续 ${formatDelay(e.delaySeconds)}`,
+      e.plannedEndTime && `预计结束 ${formatTime(e.plannedEndTime)}（仿真时间）`].filter(Boolean).join(' · '))
+  }
+  for (const e of props.pendingEvents) {
+    add(e, 'pending', '手动' + e.eventTypeText,
+      `下一站 ${e.serviceStop.poiName} · 到站后延误 ${e.durationSeconds / 60} 分钟（播放时间）`, { preset: e })
+  }
+  for (const e of props.displayHistory) {
+    const result = e.result || (e.reason === 'ELAPSED' ? '已解除' : '随任务结束')
+    add(e, 'finished', '手动' + e.eventTypeText, e.serviceStop
+      ? `${result} · ${e.serviceStop.poiName} · 已延误 ${displayEventDuration(e.elapsedSeconds)}` : result)
+  }
+  for (const e of resolvedEvents.value) {
+    const result = e.eventType === 'VEHICLE_BREAKDOWN' ? describeBreakdown(e) : '已解除'
+    add(e, 'finished', backendTitle(e), e.resolvedTime ? `${result} · ${formatTime(e.resolvedTime)}（仿真时间）` : result)
+  }
+  return [...rows.values()]
 })
+const currentRows = computed(() => eventRows.value.filter(row => row.state !== 'finished'))
+const finishedRows = computed(() => eventRows.value.filter(row => row.state === 'finished'))
+const activeCount = computed(() => currentRows.value.filter(row => row.state === 'active').length)
+defineExpose({ eventRows })
 
+let historyRequest = 0
+watch(() => props.resetting, resetting => {
+  if (resetting) {
+    historyRequest++
+    resolvedEvents.value = []
+  }
+})
 const refreshHistory = async () => {
-  recordedBreakdowns.value = recentBreakdownRows(await randomEventApi.getHistory(20))
+  if (props.resetting) return
+  const requestId = ++historyRequest
+  const history = await randomEventApi.getHistory(20)
+  if (requestId === historyRequest) resolvedEvents.value = (history || []).filter(e => e.status === 'RESOLVED')
 }
 onMounted(() => refreshHistory().catch(() => {}))
 const handleActiveEventTransition = createEventHistoryTransitionHandler(() => refreshHistory().catch(() => {}))
